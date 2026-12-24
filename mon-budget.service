@@ -1,0 +1,12 @@
+[Unit]
+Description=Mon Budget (serveur local)
+
+[Service]
+WorkingDirectory=%h/Projets/budget
+Environment=BUDGET_PERMANENT=1
+ExecStart=/usr/bin/python3 serveur.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

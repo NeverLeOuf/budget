@@ -1,0 +1,14 @@
+# Mon Budget
+
+Finances personnelles en local : Python (bibliothèque standard) et SQLite, interface web sans dépendance. Le `README.md` décrit le rôle de chaque fichier. Répondre en français.
+
+## Règles
+- Aucune donnée réelle dans ce dépôt : ni solde, ni relevé, ni clé, ni base. Les vraies données sont hors du dépôt, dans `~/.local/share/mon-budget/`. Pour essayer, utiliser les données fictives de `demo.py`.
+- Garder zéro dépendance.
+- Le README liste ce qui sort du PC : le tenir exact, et ne rien ajouter à cette liste sans accord.
+- L'app ne connaît jamais les mots de passe bancaires.
+- Taux des livrets dans `plan.py` à revoir le 1er février 2027 (`REVISION`), prélèvements dans `web/outils.js`.
+
+## Commandes
+- `python3 tests.py` (demande Brave ou Chromium)
+- `./lancer` ouvre l'app sur le PC. Ne pas lancer `./heberger` : il déploie sur un vrai serveur.

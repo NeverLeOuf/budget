@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Démarre le serveur s'il ne tourne pas déjà, puis ouvre la page.
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
+url="http://127.0.0.1:${BUDGET_PORT:-8765}"
+vivant() { curl -fs --max-time 2 "$url/api/vivant" 2>/dev/null | grep -q mon-budget; }
+# Après une mise à jour du code, remplace le serveur resté ouvert avec l'ancienne version.
+if vivant; then
+  pid=$(ss -ltnpH "sport = :${BUDGET_PORT:-8765}" | grep -oP 'pid=\K\d+' | head -1)
+  if [ -n "$pid" ] && [ "$(readlink "/proc/$pid/cwd")" = "$PWD" ]; then
+    debut=$(( $(date +%s) - $(ps -o etimes= -p "$pid") ))
+    for f in *.py; do
+      if [ "$(stat -c %Y "$f")" -gt "$debut" ]; then kill "$pid"; sleep 0.5; break; fi
+    done
+  fi
+fi
+if ! vivant && systemctl --user is-enabled -q mon-budget 2>/dev/null; then
+  systemctl --user restart mon-budget
+  for _ in $(seq 40); do vivant && break; sleep 0.1; done
+fi
+if ! vivant; then
+  setsid python3 serveur.py >/dev/null 2>&1 </dev/null &
+  for _ in $(seq 40); do vivant && break; sleep 0.1; done
+fi
+if vivant; then exec xdg-open "$url"; fi
+notify-send "Mon Budget" "Le serveur n'a pas démarré. Lance « python3 serveur.py » dans $PWD pour voir l'erreur." 2>/dev/null
+exit 1

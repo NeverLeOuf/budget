@@ -1,0 +1,24 @@
+# Mon Budget
+
+Tes finances sur ton PC : flux d'argent, budget, patrimoine, Bourse, actualités et simulateurs. Python et SQLite, aucune dépendance.
+
+Lancer : « Mon Budget » dans le menu, ou `./lancer`. Tests : `python3 tests.py` (Brave ou Chromium requis).
+
+| Fichier | Rôle |
+|---|---|
+| `serveur.py` | Serveur local (127.0.0.1:8765), actions |
+| `plan.py` | Le plan : prochaine étape, livrets, matelas |
+| `analyse.py` | Catégories, flux, reste à vivre, alertes, objectifs |
+| `banque.py` | Comptes courants par Enable Banking, import CSV |
+| `fenetre.py` | Épargne, PEA et prêts lus dans une fenêtre où tu te connectes |
+| `bourse.py` | Cours et comptes d'entreprises (Yahoo Finance, accès non officiel), presse (RSS), analyses |
+| `claude_avis.py` | Synthèse d'un titre par Claude Code, sur demande |
+| `appareils.py` | Accès depuis l'iPhone et le Mac : Tailscale et codes d'association |
+| `mon-budget.service` | Lancement en continu, facultatif : `systemctl --user enable --now ~/Projets/budget/mon-budget.service` |
+| `heberger` | Installe ou met à jour l'app sur ton serveur : `./heberger ubuntu@adresse` ; ajouter `sauver` pour rapporter une copie des données |
+| `web/` | Interface |
+
+Données : `~/.local/share/mon-budget/` (`budget.db` : tes comptes ; `marche.db` : cours et presse gardés un temps, supprimable).
+
+Ce qui sort du PC : les demandes à tes banques et à Enable Banking, et le nom ou symbole des titres consultés. Tes soldes et opérations ne partent que vers tes propres appareils associés, en HTTPS à travers Tailscale, et vers ton serveur si tu utilises `./heberger` (qui y copie aussi la clé de lecture Enable Banking). Si tu cliques sur « Demander à Claude » dans le tri, les libellés affichés sont envoyés à Claude, sans montant ni date.
+À revoir : taux des livrets dans `plan.py` (prochaine révision le 1er février 2027, date `REVISION` à avancer) et prélèvements dans `web/outils.js`.

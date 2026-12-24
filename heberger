@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Installe ou met à jour Mon Budget sur ton serveur (Debian ou Ubuntu), joignable seulement par tes appareils Tailscale.
+# À lancer depuis le PC : ./heberger ubuntu@adresse (ou root@adresse)
+# ./heberger ubuntu@adresse sauver : rapporte une copie des données du serveur sur ce PC.
+# La première fois, copie aussi tes comptes et ta clé de lecture Enable Banking. Tes mots de passe bancaires ne sont pas concernés : l'app ne les connaît pas.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+[ $# = 1 ] || [ "${2:-}" = sauver ] || { echo "Usage : ./heberger ubuntu@adresse [sauver]"; exit 1; }
+cible=$1; donnees="${BUDGET_DONNEES:-$HOME/.local/share/mon-budget}"; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+ssh -o ControlMaster=auto -o ControlPath="$tmp/ssh" -o ControlPersist=600 "$cible" true
+# Chez beaucoup d'hébergeurs on se connecte en « ubuntu » ou « debian », puis sudo donne les droits.
+[ "$(ssh -o ControlPath="$tmp/ssh" "$cible" 'id -u')" = 0 ] && admin="" || admin="sudo -n "
+s() { ssh -o ControlPath="$tmp/ssh" "$cible" "${admin}bash -c $(printf %q "$1")"; }
+s true || { echo "Cet utilisateur n'a pas les droits d'administration sans mot de passe."; exit 1; }
+
+if [ "${2:-}" = sauver ]; then
+  f="$donnees/serveur-$(date +%F-%H%M).db"
+  (umask 077; s 'cd /var/lib/mon-budget/donnees && t=$(mktemp) && python3 -c "import sqlite3,sys; sqlite3.connect(\"budget.db\").backup(sqlite3.connect(sys.argv[1]))" "$t" && cat "$t"; rm -f "$t"' > "$f")
+  python3 -c 'import sqlite3,sys; print("Copie vérifiée :", sqlite3.connect(sys.argv[1]).execute("PRAGMA integrity_check").fetchone()[0], sys.argv[1])' "$f"; exit
+fi
+
+echo "1/4 Logiciels"
+s 'export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get install -qy python3 rsync qrencode curl ca-certificates unattended-upgrades >/dev/null
+   python3 -c "import sys; sys.exit(sys.version_info < (3, 11))" || { echo "Python 3.11 minimum : choisis Debian 12 ou Ubuntu 24.04, ou plus récent."; exit 1; }
+   command -v tailscale >/dev/null || curl -fsSL https://tailscale.com/install.sh | sh
+   id budget >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/mon-budget --shell /usr/sbin/nologin budget
+   install -d -m 700 -o budget -g budget /var/lib/mon-budget/donnees; install -d /opt/mon-budget'
+
+echo "2/4 Application"
+rsync -a --rsync-path="${admin}rsync" --delete --chown=root:root --exclude __pycache__ -e "ssh -o ControlPath=$tmp/ssh" ./ "$cible:/opt/mon-budget/"
+if ! s 'test -e /var/lib/mon-budget/donnees/budget.db'; then
+  python3 - "$donnees/budget.db" "$tmp/budget.db" <<'P'
+import sqlite3, sys
+a, b = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True), sqlite3.connect(sys.argv[2])
+a.backup(b)
+b.execute("DELETE FROM appareils"); b.execute("DELETE FROM reglages WHERE cle='relais'"); b.commit()
+P
+  cp "$donnees/enablebanking.pem" "$tmp/" 2>/dev/null || true
+  rsync -a --rsync-path="${admin}rsync" --chmod=F600 --chown=budget:budget --include=budget.db --include=enablebanking.pem --exclude='*' -e "ssh -o ControlPath=$tmp/ssh" "$tmp/" "$cible:/var/lib/mon-budget/donnees/"
+  s 'chown -R budget:budget /var/lib/mon-budget/donnees; chmod 700 /var/lib/mon-budget/donnees'
+else echo "  Données déjà présentes sur le serveur : gardées telles quelles."; fi
+
+echo "3/4 Service"
+s 'cat > /etc/systemd/system/mon-budget.service <<U
+[Unit]
+Description=Mon Budget
+After=network-online.target tailscaled.service
+Wants=network-online.target
+[Service]
+User=budget
+WorkingDirectory=/opt/mon-budget
+Environment=BUDGET_PERMANENT=1 BUDGET_HEBERGE=1 BUDGET_DONNEES=/var/lib/mon-budget/donnees PYTHONDONTWRITEBYTECODE=1 TZ=Europe/Paris
+ExecStart=/usr/bin/python3 serveur.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/mon-budget
+[Install]
+WantedBy=multi-user.target
+U
+systemctl daemon-reload; systemctl enable -q mon-budget; systemctl restart mon-budget'
+
+echo "4/4 Réseau privé (ouvre le lien s'il s'affiche)"
+s 'tailscale status >/dev/null 2>&1 || tailscale up --hostname=mon-budget; tailscale serve --bg 8765 >/dev/null; sleep 2; echo
+   curl -fsS -H "X-Budget: 1" -d "{\"mode\":\"reel\"}" http://127.0.0.1:8765/api/code | python3 -c "
+import json, subprocess, sys
+r = json.load(sys.stdin)
+print(\"Code :\", r[\"code\"][:4], r[\"code\"][4:], \"(10 minutes)\")
+print(\"Lien :\", r[\"lien\"] or \"active le HTTPS dans Tailscale (DNS > HTTPS Certificates), puis relance ce script\")
+if r[\"lien\"]: subprocess.run([\"qrencode\", \"-t\", \"ANSIUTF8\", r[\"lien\"]])"'
+echo "Scanne le code avec l'iPhone (Tailscale actif), ou ouvre le lien sur le Mac ou le PC."

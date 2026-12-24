@@ -1,0 +1,514 @@
+#!/usr/bin/env python3
+"""Mon Budget : serveur local, accessible uniquement depuis ce PC."""
+import base64
+import csv
+import gzip
+import hashlib
+import io
+import json
+import os
+import sys
+import threading
+import time
+import uuid
+from datetime import date, datetime, timedelta
+from http.cookies import CookieError, SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import analyse
+import plan
+import appareils
+import banque
+import base
+import bourse
+import claude_avis
+import demo
+import fenetre
+
+PORT = int(os.environ.get("BUDGET_PORT", 8765))
+WEB = Path(__file__).resolve().parent / "web"
+FICHIERS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
+            **{f"/{n}.js": (f"{n}.js", "text/javascript") for n in ("socle", "graphes", "argent", "bourse", "outils", "plan", "app", "sw")}, "/icone.svg": ("icone.svg", "image/svg+xml"),
+            "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"), "/icone-180.png": ("icone-180.png", "image/png"), "/icone-512.png": ("icone-512.png", "image/png")}
+HOTES = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+VEILLE = 30 * 60  # arrêt automatique sans page ouverte
+PERMANENT = os.environ.get("BUDGET_PERMANENT") == "1"  # lancé par systemd : reste allumé et synchronise seul
+HEBERGE = os.environ.get("BUDGET_HEBERGE") == "1"  # sur un serveur sans écran : les appareils associés gèrent tout
+SUR_PC = {"epargne", "cle", "relais"} | (set() if HEBERGE else {"connexion", "retour", "code", "appareil-supprimer", "soldes"})  # refusé aux autres appareils
+verrou = threading.RLock()
+synchro = threading.Lock()
+bases = {}
+activite = time.monotonic()
+
+
+TYPES = ("courant", "epargne", "placement", "bien", "pret")
+
+
+def montant(v, genre=""):
+    if v in (None, ""):
+        return None
+    c = banque.centimes(v)
+    return -abs(c) if genre == "pret" else c  # un prêt est toujours une dette
+
+
+def nombre(v, mini=0.0):
+    """« 1 234,5 » -> 1234.5, en refusant l'infini et les valeurs négatives."""
+    x = float(str(v).replace(",", ".").replace("\u202f", "").replace("\xa0", "").replace(" ", ""))
+    if not mini <= x < 1e12:
+        raise banque.Erreur("Nombre invalide.")
+    return x
+
+
+def classer(db, d):
+    """Règle pour un marchand ; une catégorie vide retire la règle. Renvoie l'ancienne, pour pouvoir annuler."""
+    if d["categorie"] and d["categorie"] not in analyse.CATEGORIES or not d["cle"].strip():
+        raise banque.Erreur("Catégorie inconnue.")
+    avant = db.execute("SELECT categorie FROM regles WHERE cle=?", (d["cle"],)).fetchone()
+    if d["categorie"]:
+        db.execute("INSERT OR REPLACE INTO regles VALUES(?,?)", (d["cle"], d["categorie"]))
+    else:
+        db.execute("DELETE FROM regles WHERE cle=?", (d["cle"],))
+    return {"avant": avant[0] if avant else ""}
+
+
+def budget(db, d):
+    if d["categorie"] not in analyse.CATEGORIES:
+        raise banque.Erreur("Catégorie inconnue.")
+    c = montant(d.get("montant"))
+    if c is None or c <= 0:
+        db.execute("DELETE FROM budgets WHERE categorie=?", (d["categorie"],))
+    else:
+        db.execute("INSERT OR REPLACE INTO budgets VALUES(?,?)", (d["categorie"], c))
+
+
+def objectif(db, d):
+    cible, deja = montant(d["cible"]), montant(d.get("deja")) or 0
+    fin = date.fromisoformat(d["echeance"])
+    if not d["nom"].strip() or cible <= 0 or deja < 0 or fin <= date.today():
+        raise banque.Erreur("Indique un nom, un montant et une date à venir.")
+    v = (d["nom"].strip()[:80], cible, deja, fin.isoformat())
+    if d.get("id"):
+        db.execute("UPDATE objectifs SET nom=?, cible=?, deja=?, echeance=? WHERE id=?", (*v, d["id"]))
+    else:
+        db.execute("INSERT INTO objectifs(nom,cible,deja,echeance) VALUES(?,?,?,?)", v)
+
+
+def suivre(db, d):
+    s = bourse.verifier(d["symbole"])
+    seuil = lambda k: nombre(d[k]) if d.get(k) not in (None, "") else None
+    db.execute("INSERT OR REPLACE INTO suivis VALUES(?,?,?,?)", (s, d["nom"].strip()[:120] or s, seuil("bas"), seuil("haut")))
+
+
+def position(db, d):
+    s, q = bourse.verifier(d["symbole"]), nombre(d["quantite"])
+    if not q:
+        raise banque.Erreur("Indique une quantité.")
+    db.execute("INSERT INTO positions(symbole,nom,quantite,pru) VALUES(?,?,?,?)", (s, d["nom"].strip()[:120] or s, q, nombre(d["pru"])))
+
+
+def regler_plan(db, d):
+    plan.regler(db, d, lambda db: json.loads(base.lire_reglage(db, "plan", "{}")), lambda db, r: base.ecrire_reglage(db, "plan", json.dumps(r)))
+
+
+LOCALES = {
+    "plan": regler_plan,
+    "classer": classer, "budget": budget, "objectif": objectif, "suivre": suivre, "position": position,
+    "objectif-supprimer": lambda db, d: db.execute("DELETE FROM objectifs WHERE id=?", (d["id"],)) and None,
+    "plus-suivre": lambda db, d: db.execute("DELETE FROM suivis WHERE symbole=?", (d["symbole"],)) and None,
+    "position-supprimer": lambda db, d: db.execute("DELETE FROM positions WHERE id=?", (d["id"],)) and None}
+
+
+def mes_titres(db):
+    with verrou:
+        suivis = [dict(r) for r in db.execute("SELECT * FROM suivis ORDER BY nom")]
+        positions = [dict(r) for r in db.execute("SELECT * FROM positions")]
+    c = {x["symbole"]: x for x in bourse.cotes([s["symbole"] for s in suivis])}
+    for s in suivis:
+        s |= {k: v for k, v in c.get(s["symbole"], {}).items() if k != "nom"}
+    return {"suivis": suivis, "portefeuille": bourse.portefeuille(positions)}
+
+
+MARCHE = {  # lectures publiques : aucune donnée personnelle n'y entre
+    "/api/marches": lambda q: [c | {"nom": dict(bourse.MARCHES)[c["symbole"]]} for c in bourse.cotes([m[0] for m in bourse.MARCHES])],
+    "/api/chercher": lambda q: bourse.chercher(q["q"]),
+    "/api/titre": lambda q: bourse.titre(q["s"]),
+    "/api/mensuel": lambda q: bourse.mensuel(q["s"]),
+    "/api/presse": lambda q: bourse.presse(q["nom"][:120], q.get("genre", ""), q.get("jour")),
+    "/api/actus": lambda q: bourse.actus(),
+    "/api/sujets": lambda q: bourse.sujets(q.get("s", "").split(","))}
+
+
+def action(nom, db, d):
+    B = banque
+    if nom == "categorie":
+        if d["categorie"] not in analyse.CATEGORIES:
+            raise B.Erreur("Catégorie inconnue.")
+        with verrou:
+            op = db.execute("SELECT libelle FROM operations WHERE id=?", (d["id"],)).fetchone()
+            if not op:
+                raise B.Erreur("Opération introuvable.")
+            if d.get("toujours"):
+                cle = analyse.cle_marchand(op[0])
+                db.execute("INSERT OR REPLACE INTO regles VALUES(?,?)", (cle, d["categorie"]))
+                db.execute("UPDATE operations SET categorie=NULL WHERE id=?", (d["id"],))
+            else:
+                db.execute("UPDATE operations SET categorie=? WHERE id=?", (d["categorie"], d["id"]))
+            db.commit()
+        return {}
+    if nom == "ranger":
+        noms = [str(x)[:60] for x in d["noms"]][:40]
+        return claude_avis.ranger(noms, [c for c in analyse.CATEGORIES if c != "Autres"])
+    if nom == "compte":
+        if d["type"] not in TYPES:
+            raise B.Erreur("Type de compte inconnu.")
+        with verrou:
+            db.execute("UPDATE comptes SET nom=?, type=? WHERE id=?", (d["nom"].strip() or "Compte", d["type"], d["id"]))
+            if d.get("solde") not in (None, ""):
+                db.execute("UPDATE comptes SET solde=?, solde_date=? WHERE id=?",
+                           (montant(d["solde"], d["type"]), date.today().isoformat(), d["id"]))
+            db.commit()
+        return {}
+    if nom == "ajouter":
+        if d["type"] not in TYPES or not d["nom"].strip():
+            raise B.Erreur("Indique un nom et un type de compte.")
+        with verrou:
+            db.execute("INSERT INTO comptes(id,nom,banque,type,solde,solde_date,source) VALUES(?,?,?,?,?,?,'manuel')",
+                       ("manuel:" + uuid.uuid4().hex, d["nom"].strip(), d.get("banque", "").strip(), d["type"],
+                        montant(d["solde"], d["type"]), date.today().isoformat()))
+            db.commit()
+        return {}
+    if nom == "supprimer":
+        with verrou:  # seulement les comptes sans opérations : saisis à la main ou lus sur le site
+            db.execute("DELETE FROM comptes WHERE id=? AND source IN ('manuel','web') "
+                       "AND id NOT IN (SELECT compte FROM operations)", (d["id"],))
+            db.commit()
+        return {}
+
+    if nom in LOCALES:
+        with verrou:
+            r = LOCALES[nom](db, d)
+            db.commit()
+        return r or {}
+    if nom == "avis":
+        return claude_avis.avis(d["symbole"])
+
+    if db is not bases["reel"]:
+        raise B.Erreur("Passe d'abord sur « Mes données » : l'exemple ne se connecte pas aux banques.")
+    if nom == "relais":
+        lien = appareils.relier(d["adresse"], d["code"])
+        with verrou:
+            base.ecrire_reglage(db, "relais", json.dumps(lien))
+            db.commit()
+        return {}
+    if nom == "soldes":
+        if d["site"] not in fenetre.SITES:
+            raise B.Erreur("Banque non prise en charge.")
+        comptes = appareils.verifier_soldes(d["comptes"], TYPES)
+        with verrou:
+            fenetre.enregistrer(db, d["site"], comptes, date.today().isoformat())
+        return {}
+    if nom == "code":
+        r, code = appareils.reseau(PORT), appareils.nouveau_code()
+        lien = f"{r['adresse']}/#associer/{code}" if r["etat"] == "pret" else None
+        svg = lien and appareils.qr(lien)
+        return {"code": code, "lien": lien, "qr": "data:image/svg+xml;base64," + base64.b64encode(svg).decode() if svg else None}
+    if nom == "appareil-supprimer":
+        with verrou:
+            db.execute("DELETE FROM appareils WHERE rowid=?", (d["id"],))
+            db.commit()
+        return {}
+    if nom == "csv":
+        ops, ignorees = B.lire_csv(base64.b64decode(d["contenu"]))
+        with verrou:
+            c = d.get("compte") or "csv:" + uuid.uuid4().hex
+            if d.get("compte"):
+                if not db.execute("SELECT 1 FROM comptes WHERE id=?", (c,)).fetchone():
+                    raise B.Erreur("Compte introuvable.")
+            else:
+                db.execute("INSERT INTO comptes(id,nom,type) VALUES(?,?,'courant')", (c, d.get("nom", "").strip() or "Compte importé"))
+            n = base.ajouter_operations(db, c, ops)
+            if d.get("solde") not in (None, ""):
+                db.execute("UPDATE comptes SET solde=?, solde_date=? WHERE id=?",
+                           (montant(d["solde"]), date.today().isoformat(), c))
+            db.execute("UPDATE comptes SET maj=COALESCE(maj,?) WHERE id=? AND source='csv'", (date.today().isoformat(), c))
+            db.commit()
+        return {"ajoutees": n, "deja": len(ops) - n, "ignorees": ignorees}
+    if nom == "cle":
+        with verrou:
+            B.enregistrer_cle(db, d["app_id"], d["pem"])
+        return {}
+    if nom == "connexion":
+        with verrou:
+            app_id = base.lire_reglage(db, "app_id")
+        url, secret, fin = B.preparer_connexion(app_id, d["banque"])
+        with verrou:
+            base.ecrire_reglage(db, "connexion", json.dumps([secret, d["banque"], fin]))
+            db.commit()
+        return {"url": url}
+    if nom == "retour":
+        with verrou:
+            app_id = base.lire_reglage(db, "app_id")
+            secret, nom_banque, fin = json.loads(base.lire_reglage(db, "connexion", '["","",""]'))
+        rep = B.appeler(app_id, "POST", "/sessions", {"code": B.lire_retour(d["adresse"], secret)})
+        with verrou:
+            B.enregistrer_session(db, rep, nom_banque, fin)
+            db.execute("DELETE FROM reglages WHERE cle='connexion'")
+            db.commit()
+        nom = "sync"
+    if nom == "epargne":
+        if d["site"] not in fenetre.SITES:
+            raise B.Erreur("Banque non prise en charge.")
+        if not synchro.acquire(blocking=False):
+            raise B.Erreur("Une lecture ou une synchro est déjà en cours.")
+        try:
+            comptes = fenetre.relever(d["site"])
+            with verrou:
+                fenetre.enregistrer(db, d["site"], comptes, date.today().isoformat())
+                relais = base.lire_reglage(db, "relais")
+            if relais:  # l'app hébergée reçoit les soldes lus ici, jamais ta connexion à la banque
+                appareils.envoyer(*json.loads(relais), "soldes", {"mode": "reel", "site": d["site"], "comptes": comptes})
+            return {"comptes": [c["nom"] for c in comptes if c["solde"] is not None], "sans": [c["nom"] for c in comptes if c["solde"] is None]}
+        finally:
+            synchro.release()
+    if nom == "sync":
+        if not synchro.acquire(blocking=False):
+            raise B.Erreur("Une synchro est déjà en cours.")
+        try:
+            return {"bilan": B.synchroniser(db, verrou)}
+        finally:
+            synchro.release()
+    raise B.Erreur("Action inconnue.")
+
+
+class Page(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True  # sinon chaque réponse attend 40 ms pour rien
+    timeout = 120
+
+    def log_message(self, *a):
+        pass  # pas d'historique de consultation
+
+    def repondre(self, code, corps, genre="application/json", **entetes):
+        if not isinstance(corps, bytes):
+            corps = json.dumps(corps, ensure_ascii=False, separators=(",", ":")).encode()
+        if len(corps) > 1400 and not self.local and "gzip" in self.headers.get("Accept-Encoding", "") and "png" not in genre:
+            corps, entetes["Content-Encoding"] = gzip.compress(corps, 5), "gzip"
+        self.send_response(code)
+        for k, v in {"Content-Type": genre + "; charset=utf-8", "Content-Length": len(corps),
+                     "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+                     "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                     "frame-ancestors 'none'; base-uri 'none'; form-action 'none'", **{k.replace("_", "-"): v for k, v in entetes.items()}}.items():
+            self.send_header(k, str(v))
+        self._headers_buffer.append(b"\r\n")  # en-têtes et contenu partent ensemble
+        self.wfile.write(b"".join(self._headers_buffer) + (b"" if code == 304 else corps))
+        self._headers_buffer = []
+
+    @property
+    def local(self):
+        """Vrai pour une page ouverte sur ce PC. Tailscale signe ce qu'il transmet avec ses propres en-têtes."""
+        return self.headers.get("Host") in HOTES and not any(k.lower().startswith(("x-forwarded", "tailscale-")) for k in self.headers)
+
+    @property
+    def jeton(self):
+        c = SimpleCookie()
+        try:
+            c.load(self.headers.get("Cookie") or "")
+        except CookieError:
+            return ""
+        return c["mb"].value if "mb" in c else ""
+
+    def refuse(self):
+        """Bloque les autres sites web qui viseraient ce serveur depuis ton navigateur."""
+        global activite
+        origine = self.headers.get("Origin")
+        hote = self.headers.get("Host") or ""
+        connu = hote in HOTES if self.local else bool(appareils.HOTE.fullmatch(hote))
+        if not connu or (self.path.startswith("/api/") and self.headers.get("Sec-Fetch-Site") == "cross-site") or (origine and urlparse(origine).netloc != hote):
+            self.close_connection = True
+            self.repondre(403, {"erreur": "Accès refusé."})
+            return True
+        activite = time.monotonic()
+        chemin = urlparse(self.path).path
+        if not self.local and chemin.startswith("/api/") and chemin != "/api/associer":
+            with verrou:
+                ok = appareils.reconnu(bases["reel"], self.jeton)
+            if not ok:
+                self.close_connection = True
+                self.repondre(401, {"erreur": "Cet appareil n'est pas associé.", "associer": True})
+                return True
+        return False
+
+    def do_GET(self):
+        if self.refuse():
+            return
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if u.path in FICHIERS:
+            f, genre = FICHIERS[u.path]
+            corps = (WEB / f).read_bytes()
+            marque = '"' + hashlib.sha256(corps).hexdigest()[:20] + '"'
+            return self.repondre(304 if self.headers.get("If-None-Match") == marque else 200, corps, genre, ETag=marque, Cache_Control="no-cache")
+        db = bases.get(q.get("mode"))
+        try:
+            if u.path == "/api/vivant":
+                return self.repondre(200, {"app": "mon-budget"})
+            if u.path == "/api/etat" and db:
+                with verrou:
+                    e = analyse.etat(db, q.get("mois"))
+                    if db is bases["reel"] and any(c["solde"] is not None for c in e["comptes"]):
+                        db.execute("INSERT OR REPLACE INTO historique VALUES(?,?)", (e["aujourdhui"], e["patrimoine"]["total"]))
+                        db.commit()
+                    e["plan"] = plan.etablir(e["comptes"], e["essentiel"], e["trier"], e["objectifs"], e["vie"]["solde"], json.loads(base.lire_reglage(db, "plan", "{}")))
+                    e["livrets"] = [[n, round(t * 100, 2), p // 100] for n, _, t, p in plan.LIVRETS]
+                    e["cle"] = banque.configuree(bases["reel"])
+                    e["sessions"] = [dict(r) for r in db.execute("SELECT banque, fin FROM sessions")]
+                e["local"], e["heberge"] = self.local, HEBERGE
+                with verrou:
+                    relais = base.lire_reglage(bases["reel"], "relais")
+                e["relais"] = json.loads(relais)[0] if relais and self.local else None
+                return self.repondre(200, e)
+            if u.path == "/api/annee" and db:
+                with verrou:
+                    a = analyse.annee(db, int(q["an"]) if q.get("an") else None)
+                return self.repondre(200, a)
+            if u.path == "/api/flux" and db:
+                periode = q.get("periode", "mois")
+                if periode not in ("mois", "3", "6", "12"):
+                    raise ValueError
+                with verrou:
+                    f = analyse.flux(db, periode, q.get("mois"))
+                return self.repondre(200, f)
+            if u.path == "/api/operations" and db:
+                with verrou:
+                    return self.repondre(200, analyse.chercher(db, q.get("q", "")[:80], q.get("cat", ""), sens=q.get("sens", ""), periode=q.get("periode", "")))
+            if u.path == "/api/export" and db:
+                with verrou:
+                    o = analyse.chercher(db, q.get("q", "")[:80], q.get("cat", ""), 10 ** 6, q.get("sens", ""), q.get("periode", ""))["operations"]
+                f = io.StringIO()
+                w = csv.writer(f, delimiter=";")
+                w.writerow(["Date", "Libellé", "Catégorie", "Compte", "Montant"])
+                # Une apostrophe devant =, +, -, @ : un tableur n'exécutera pas un libellé comme une formule.
+                sur = lambda t: "'" + t if t[:1] in "=+-@" else t
+                w.writerows([x["date"], sur(x["libelle"]), x["cat"], sur(x["compte"]), f"{x['montant'] / 100:.2f}".replace(".", ",")] for x in o)
+                return self.repondre(200, ("\ufeff" + f.getvalue()).encode(), "text/csv", Content_Disposition='attachment; filename="operations.csv"')
+            if u.path == "/api/appareils":
+                with verrou:
+                    l = [dict(r) for r in bases["reel"].execute("SELECT rowid AS id, nom, cree, vu FROM appareils ORDER BY cree")]
+                return self.repondre(200, {"appareils": l, "permanent": PERMANENT, **appareils.reseau(PORT)} if self.local or HEBERGE else {"distant": True})
+            if u.path == "/api/titres" and db:
+                return self.repondre(200, mes_titres(db))
+            if u.path in MARCHE:
+                return self.repondre(200, MARCHE[u.path](q))
+            if u.path == "/api/banques":
+                with verrou:
+                    if not banque.configuree(bases["reel"]):
+                        raise banque.Erreur("Ajoute d'abord ta clé Enable Banking.")
+                    app_id = base.lire_reglage(bases["reel"], "app_id")
+                return self.repondre(200, banque.lister_banques(app_id))
+        except banque.Erreur as e:
+            return self.repondre(400, {"erreur": str(e)})
+        except (KeyError, ValueError):
+            return self.repondre(400, {"erreur": "Demande invalide."})
+        self.repondre(404, {"erreur": "Introuvable."})
+
+    def do_POST(self):
+        if self.refuse():
+            return
+        taille = int(self.headers.get("Content-Length") or 0)
+        if self.headers.get("X-Budget") != "1" or taille > 20_000_000:
+            self.close_connection = True
+            return self.repondre(403, {"erreur": "Accès refusé."})
+        try:
+            d, nom = json.loads(self.rfile.read(taille) or b"{}"), urlparse(self.path).path.removeprefix("/api/")
+            if nom == "associer":
+                with verrou:
+                    jeton = appareils.associer(bases["reel"], d["code"], d.get("nom", ""))
+                return self.repondre(200, {}, Set_Cookie=f"mb={jeton}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict")
+            if nom == "dissocier":
+                with verrou:
+                    appareils.oublier(bases["reel"], self.jeton)
+                return self.repondre(200, {}, Set_Cookie="mb=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
+            if nom in SUR_PC and not self.local:
+                raise banque.Erreur("Cette action se fait sur le PC fixe.")
+            db = bases[d.pop("mode")]
+            self.repondre(200, action(nom, db, d))
+        except banque.Erreur as e:
+            self.repondre(400, {"erreur": str(e)})
+        except (KeyError, ValueError, TypeError, AttributeError):
+            self.repondre(400, {"erreur": "Demande invalide : vérifie les champs saisis."})
+
+
+def empreinte():
+    return {f: f.stat().st_mtime_ns for f in sorted(Path(__file__).resolve().parent.glob("*.py"))}
+
+
+def code_valide():
+    try:
+        for f in empreinte():
+            compile(f.read_text(), str(f), "exec")
+        return True
+    except (SyntaxError, ValueError, OSError):
+        return False
+
+
+def surveiller(serveur):
+    """Arrête l'app au repos, et la redémarre sur place quand son code a changé."""
+    depart = vu = empreinte()
+    while PERMANENT or time.monotonic() - activite < VEILLE:
+        time.sleep(2)
+        avant, vu = vu, empreinte()
+        # On attend que les fichiers soient stables, valides, et qu'aucune lecture ne soit en cours.
+        if vu != depart and vu == avant and code_valide() and synchro.acquire(blocking=False):
+            serveur.relancer = True
+            break
+    serveur.shutdown()
+
+
+def synchro_de_fond():
+    """Toutes les 8 h, même sans page ouverte : tes autres appareils trouvent des données fraîches."""
+    db, attente = bases["reel"], 300
+    while True:
+        time.sleep(attente)
+        attente = 1200
+        with verrou:
+            dates = [r[0] or "" for r in db.execute("SELECT maj FROM comptes WHERE source='sync' AND uid IS NOT NULL")]
+        if not dates or min(dates) > (datetime.now() - timedelta(hours=8)).isoformat() or not synchro.acquire(blocking=False):
+            continue
+        try:
+            banque.synchroniser(db, verrou)
+            with verrou:  # note le patrimoine du jour, pour la courbe
+                e = analyse.etat(db)
+                db.execute("INSERT OR REPLACE INTO historique VALUES(?,?)", (e["aujourdhui"], e["patrimoine"]["total"]))
+                db.commit()
+        except Exception as e:  # réseau coupé, banque en panne : on réessaiera
+            print("Synchro de fond :", type(e).__name__, flush=True)
+            attente = 2 * 3600
+        finally:
+            synchro.release()
+
+
+def main():
+    bases["reel"], bases["demo"] = base.ouvrir(), demo.creer()
+    try:
+        s = ThreadingHTTPServer(("127.0.0.1", PORT), Page)
+    except OSError as e:
+        sys.exit(f"Impossible d'ouvrir le port {PORT} : {e}")
+    s.daemon_threads, s.relancer = True, False
+    threading.Thread(target=surveiller, args=(s,), daemon=True).start()
+    if PERMANENT:
+        threading.Thread(target=synchro_de_fond, daemon=True).start()
+    print(f"Mon Budget : http://127.0.0.1:{PORT}")
+    try:
+        s.serve_forever()
+    except KeyboardInterrupt:
+        return
+    s.server_close()
+    if s.relancer:
+        with verrou:  # laisse finir une écriture en cours
+            os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve())])
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,204 @@
+'use strict';
+const contenu = $('#contenu');
+let banques = null, autoFait = false, derniereLecture = 0;
+const options = choisi => Object.entries(TYPES).map(([k, v]) => el('option', {value: k, selected: k === choisi}, v));
+const bilan = r => { const n = r.bilan.reduce((a, l) => a + (l.ajoutees || 0), 0), rates = r.bilan.filter(l => l.erreur);
+  dire([rates.length < r.bilan.length || !rates.length ? n ? `${n} nouvelle${n > 1 ? 's' : ''} opération${n > 1 ? 's' : ''}.` : 'Comptes à jour.' : '', ...rates.map(l => l.compte + ' : ' + l.erreur)].filter(Boolean).join('\n')); };
+
+const RUBRIQUES = [['', 'Mes comptes'], ['connexions', 'Banques et import'], ['appareils', 'Appareils']];
+const GENRES = [['courant', 'Comptes courants'], ['epargne', 'Épargne'], ['placement', 'Placements'], ['bien', 'Biens'], ['pret', 'Prêts']];
+const solde = c => c.solde === null ? 'inconnu' : euros(c.solde);
+const ecusson = c => el('i.ecusson', {'aria-hidden': 'true', 'data-banque': SIGLE[c.maison] || ''}, SIGLE[c.maison] || (c.maison || c.titre)[0].toUpperCase());
+const sousTitre = c => [c.maison, c.fin && '··' + c.fin].filter(Boolean).join(' ');
+const parGenre = rendre => GENRES.map(([g, nom]) => { const l = E.comptes.filter(c => c.type === g); return l.length ? carte(null, el('.entete', {}, el('h2', {}, el('i.pastille', {style: `background:var(--${{courant: 's1', epargne: 's3', placement: 's2', bien: 's4', pret: 'gris'}[g]})`}), nom), el('b.somme', {}, euros(l.reduce((a, c) => a + (c.solde || 0), 0)))), l.map(rendre)) : null; });
+const ficheCompte = c => el('details.compte', {}, el('summary', {}, ecusson(c), el('div', {}, c.titre, el('small', {}, sousTitre(c))), el('span.m', {}, solde(c))),
+  el('p.doux', {}, [c.source === 'manuel' && c.solde_date && 'Saisi à la main le ' + jour(c.solde_date), c.source === 'web' && 'Lu sur le site le ' + jour(c.solde_date), c.source === 'sync' && c.maj && 'Mis à jour le ' + jour(c.maj), c.source === 'sync' && !c.uid && 'à reconnecter'].filter(Boolean).join(' · ')),
+  el('form.outils', {onsubmit: agir(async ev => { const f = ev.target.elements; await envoyer('compte', {id: c.id, nom: f.nom.value, type: f.type.value, solde: f.solde.value}); await charger(); })},
+    el('label', {}, 'Nom', el('input', {name: 'nom', value: c.nom})), el('label', {}, 'Type', el('select', {name: 'type'}, options(c.type))),
+    el('label', {}, 'Corriger le solde', el('input', {name: 'solde', inputMode: 'decimal', placeholder: 'ex. 1250,40'})), el('button.go', {}, 'Enregistrer')),
+  ['manuel', 'web'].includes(c.source) && el('button.lien', {onclick: agir(async () => { if (!confirm(`Supprimer « ${c.titre} » de l'app ?`)) return; await envoyer('supprimer', {id: c.id}); await charger(); })}, 'Supprimer ce compte'));
+PAGES.comptes = arg => {
+  if (!E.local) return [...comptesDistants(), E.heberge && mode === 'reel' && [mesAppareils(), E.cle && connecter()]];
+  const vue = mode === 'demo' ? '' : arg, onglets = mode === 'demo' ? null : el('nav.sous-onglets', {ariaLabel: 'Rubriques des comptes'}, RUBRIQUES.map(([k, t]) => el('a', {href: '#comptes' + (k && '/' + k), ...(k === (vue || '') && {'aria-current': 'page'})}, t)));
+  if (vue === 'connexions') return [tete('Comptes'), onglets, el('.etroit', {}, E.cle ? connecter() : cle(), el('h2.rayon', {}, 'Sans connexion à la banque'), replier('Saisir un solde à la main', 'Pour un livret, un PEA ou un prêt que l’app ne sait pas lire', ajouter()), replier('Importer un fichier CSV', 'La solution de secours, depuis le site de ta banque', importer()))];
+  if (vue === 'appareils') return [tete('Comptes'), onglets, el('.etroit', {}, mesAppareils(), relais())];
+  if (!E.comptes.length) return [tete('Comptes'), onglets, carte(null, el('p.doux', {}, 'Aucun compte. Commence par « Banques et import ».'))];
+  return [tete('Comptes'), onglets, evolution(), el('.principal', {}, el('div', {}, parGenre(ficheCompte)),
+    el('div', {}, mode === 'demo' ? carte(null, el('p', {}, 'Passe sur « Mes données » pour connecter une vraie banque.')) : miseAJour(), prets()))];
+};
+let dureeP = 'tout';
+function evolution() {
+  const p = E.patrimoine, h = E.historique, zone = el('div'), chiffres = el('p.sous'), DUREE = {30: '1 mois', 182: '6 mois', 365: '1 an', tout: 'Tout'};
+  const ages = h.length ? (Date.now() - temps(h[0][0])) / 864e5 : 0, choix = Object.entries(DUREE).filter(([k]) => k === 'tout' || ages > +k); if (!choix.some(x => x[0] === dureeP)) dureeP = 'tout';
+  const voir = () => { const l = dureeP === 'tout' ? h : h.filter(x => temps(x[0]) >= Date.now() - dureeP * 864e5), e = l.length > 1 ? p.total - l[0][1] : null;
+    chiffres.replaceChildren(...(e === null ? ['Dettes déduites'] : [el('span', {className: 'var ' + (e < 0 ? 'moins' : 'plus')}, (e < 0 ? '−' : '+') + euros(Math.abs(e), 0)), ` depuis le ${jour(l[0][0])}`]));
+    zone.replaceChildren(l.length > 7 ? courbes({nom: 'Évolution du patrimoine net', hauteur: 210, aire: true, format: x => euros(x, 0), series: [{nom: 'Patrimoine net', couleur: 'var(--s1)', pts: l.map(x => [temps(x[0]), x[1]])}]}) : el('p.doux', {}, 'La courbe se remplit jour après jour : reviens dans une semaine.')); };
+  voir();
+  return carte(null, el('.entete', {}, el('h2.sur', {}, 'Patrimoine net'), choix.length > 1 ? segments(choix, dureeP, k => { dureeP = k; voir(); }, 'Durée') : null),
+    el('.heros', {}, el('div', {}, el('.geant', {}, euros(p.total, 0)), chiffres), el('div', {}, el('.moyen', {}, euros(p.total - (p.pret || 0), 0)), el('p.sous', {}, 'que tu possèdes')), p.pret ? el('div', {}, el('.moyen', {}, euros(-p.pret, 0)), el('p.sous', {}, 'que tu dois')) : null), zone);
+}
+// Un réglage replié : son titre et à quoi il sert, le formulaire au clic.
+const replier = (titre, role, bloc) => { bloc.querySelector('h2')?.remove(); return el('details.replie', {}, el('summary', {}, el('span', {}, titre, el('small', {}, role))), bloc); };
+const comptesDistants = () => [tete('Comptes', mode === 'reel' && el('button.go', {onclick: agir(async () => { const r = await envoyer('sync'); await charger(); bilan(r); }, 'Synchronisation…')}, 'Synchroniser')),
+  el('.etroit', {}, parGenre(c => el('.compte-l', {}, ecusson(c), el('div', {}, c.titre, el('small', {}, sousTitre(c))), el('span.m', {}, solde(c)))),
+  carte('Cet appareil', el('p.doux', {}, E.heberge ? 'Les livrets, le PEA et les prêts se lisent depuis Mon Budget sur le PC fixe, qui envoie ensuite les soldes ici.' : 'L’ajout d’une banque et la lecture des livrets, du PEA et des prêts se font sur le PC fixe : ta connexion à la banque reste là-bas.'),
+    el('button.sec', {onclick: agir(async () => { if (confirm('Dissocier cet appareil ? Il faudra un nouveau code pour revenir.')) { await envoyer('dissocier'); location.reload(); } })}, 'Dissocier cet appareil')))];
+
+const copier = c => el('.commande', {}, el('code', {}, c), el('button.sec', {onclick: async () => { await navigator.clipboard.writeText(c); dire('Commande copiée.'); }}, 'Copier'));
+function mesAppareils() {
+  const zone = el('div'), ETAPES = [['absent', 'Installer Tailscale'], ['arrete', 'Se connecter'], ['ferme', 'Partager l’app'], ['pret', 'Associer tes appareils']];
+  const ETATS = {
+    absent: () => [el('p', {}, 'Installe Tailscale sur ce PC. Il crée un réseau privé et chiffré entre tes appareils, sans rien ouvrir sur Internet. La commande affiche un lien pour te connecter.'), copier('sudo pacman -S tailscale && sudo systemctl enable --now tailscaled && sudo tailscale up')],
+    arrete: () => [el('p', {}, 'Connecte ce PC à ton compte Tailscale. La commande affiche un lien à ouvrir.'), copier('sudo systemctl enable --now tailscaled && sudo tailscale up')],
+    ferme: () => [el('p', {}, 'Partage l’app avec tes appareils, et seulement eux. Si un lien s’affiche, ouvre-le pour activer le HTTPS.'), copier(`sudo tailscale serve --bg ${location.port}`)],
+    pret: d => [el('p', {}, 'Tout est prêt. Installe Tailscale sur l’iPhone ou le Mac avec le même compte, puis associe l’appareil.'), el('button.go', {onclick: agir(async () => { const r = await envoyer('code', {mode: 'reel'});
+      zone.replaceChildren(el('.jumelage', {}, r.qr ? el('img', {src: r.qr, alt: 'QR code à scanner', width: 190, height: 190}) : null,
+        el('div', {}, el('p', {}, 'iPhone : scanne ce code avec l’appareil photo. Mac : ouvre ', el('code', {}, d.adresse), ' puis tape le code.'), el('.geant', {}, r.code.slice(0, 4) + ' ' + r.code.slice(4)),
+          el('p.doux', {}, 'Valable 10 minutes. Sur iPhone : Partager, puis « Sur l’écran d’accueil ». L’icône redemandera ce même code une fois.'), el('button.sec', {onclick: () => dessiner()}, 'Terminé')))); })}, 'Associer un appareil')]};
+  zone.append(plusTard(lireNeuf('/api/appareils'), d => [el('ol.etapes', {}, ETAPES.map(([k, t], i) => { const ici = ETAPES.findIndex(x => x[0] === d.etat); return el('li', {className: i < ici ? 'fait' : i === ici ? 'ici' : '', ...(i === ici && {'aria-current': 'step'})}, el('b', {}, i < ici ? '✓' : i + 1), t); })), ...ETATS[d.etat](d), d.etat !== 'pret' ? el('button.lien', {onclick: () => dessiner()}, 'C’est fait, vérifier') : null,
+    d.appareils.length ? el('ul.liste', {style: 'margin-top:12px'}, d.appareils.map(a => el('li', {}, el('div', {}, a.nom, el('small', {}, `associé le ${jour(a.cree)}, vu le ${jour(a.vu)}`)), el('button.lien', {onclick: agir(async () => { if (confirm(`Retirer l’accès à « ${a.nom} » ?`)) { await envoyer('appareil-supprimer', {mode: 'reel', id: a.id}); dessiner(); } })}, 'Retirer')))) : null,
+    !d.permanent ? [el('p.doux', {style: 'margin-top:12px'}, 'L’app s’arrête 30 minutes après la dernière visite. Pour la consulter à tout moment depuis tes appareils, lance-la à chaque ouverture de session avec cette commande :'), copier('systemctl --user enable --now ~/Projets/budget/mon-budget.service')] : null], 110));
+  return carte('iPhone, Mac et autres appareils', zone);
+}
+const cle = () => el('section', {}, el('h2', {}, 'Activer la synchro automatique'),
+  el('p', {}, 'Elle passe par Enable Banking, un service européen agréé, gratuit pour tes propres comptes. L’accès sert uniquement à lire tes comptes, et tu saisis ton mot de passe sur le site de ta banque, jamais ici.'),
+  el('ol', {}, el('li', {}, 'Crée un compte sur ', el('a', {href: 'https://enablebanking.com/sign-in/', target: '_blank', rel: 'noreferrer'}, 'enablebanking.com'), ', puis ouvre API applications.'),
+    el('li', {}, 'Ajoute une application en mode Production. Adresse de retour : ', el('code', {}, 'https://localhost/retour')),
+    el('li', {}, 'Un fichier .pem se télécharge : c’est ta clé. Ne l’envoie à personne.'),
+    el('li', {}, 'Sur la fiche de l’application, choisis « Activate by linking accounts » et relie chacun de tes comptes.'),
+    el('li', {}, 'Reviens ici avec l’identifiant de l’application et le fichier.')),
+  el('form.outils', {onsubmit: agir(async ev => { const f = ev.target.elements; await envoyer('cle', {app_id: f.app.value, pem: await f.pem.files[0].text()}); await charger(); dire('Clé enregistrée sur ce PC.'); })},
+    el('label', {}, 'Identifiant de l’application', el('input', {name: 'app', required: true, size: 36})), el('label', {}, 'Fichier .pem', el('input', {name: 'pem', type: 'file', accept: '.pem', required: true})), el('button.go', {}, 'Enregistrer')));
+
+function connecter() {
+  const choix = el('select', {id: 'banque', required: true}, (banques || []).map(b => el('option', {value: b.nom}, b.nom + (b.beta ? ' (bêta)' : ''))));
+  return el('section', {}, el('h2', {}, 'Connecter ou reconnecter une banque'),
+    E.sessions.length ? el('ul.liste.connectees', {}, E.sessions.map(x => { const ok = Date.parse(x.fin) > Date.now(); return el('li', {}, el('div', {}, x.banque, el('small', {}, `accès jusqu’au ${jour(x.fin, LONG)}`)), el('span', {className: 'verdict ' + (ok ? 'bon' : 'mauvais')}, el('i', {}, ok ? '✓' : '!'), ok ? 'Connectée' : 'À reconnecter')); })) : null,
+    el('.pas', {}, el('b', {}, '1'), el('div', {}, el('strong', {}, 'Choisis ta banque et valide sur son site'), banques ? el('form.outils', {onsubmit: agir(async () => { const f = window.open('', '_blank'); try { const r = await envoyer('connexion', {banque: choix.value}); if (f) { f.opener = null; f.location = r.url; } else location = r.url; } catch (e) { f?.close(); throw e; } }, 'Ouverture…')},
+      el('label', {}, 'Banque', choix), el('button.go', {}, 'Ouvrir le site de la banque'))
+      : el('button.go', {onclick: agir(async () => { banques = await lire('/api/banques'); dessiner(); }, 'Chargement…')}, 'Voir les banques disponibles'))),
+    el('.pas', {}, el('b', {}, '2'), el('div', {}, el('strong', {}, 'Colle l’adresse de la page qui ne se charge pas'), el('p.doux', {}, 'C’est normal qu’elle ne s’affiche pas : seule son adresse compte. Copie-la en entier.'),
+    el('form.outils', {onsubmit: agir(async ev => { const r = await envoyer('retour', {adresse: ev.target.elements.adresse.value}); await charger(); bilan(r); }, 'Récupération…')},
+      el('label', {}, 'Adresse de retour', el('input', {name: 'adresse', required: true, autocomplete: 'off', size: 40, placeholder: 'https://localhost/retour?…'})), el('button.go', {}, 'Terminer')))),
+    el('details', {}, el('summary', {}, 'Changer de clé Enable Banking'), cle()));
+}
+const SG = 'Les conditions de SG limitent la lecture automatique de ses pages, et la banque pourrait bloquer ton accès en ligne. L’app lit la liste de tes comptes une fois, juste après ta connexion.\n\nContinuer ?';
+const lireSite = (site, nom) => agir(async () => { if (site === 'sg' && !confirm(SG)) return; const r = await envoyer('epargne', {site}); await charger();
+  dire([r.comptes.length ? 'Soldes mis à jour : ' + r.comptes.join(', ') + '.' : 'Connexion réussie, mais aucun solde d’épargne ou de placement trouvé chez ' + nom + '.', r.sans.length ? 'Montant non donné par la banque : ' + r.sans.join(', ') + '. Clique sur le compte pour le saisir.' : ''].filter(Boolean).join('\n')); }, 'Connecte-toi…');
+const miseAJour = () => { const sync = E.comptes.filter(c => c.source === 'sync'), dates = sync.map(c => c.maj).filter(Boolean).sort(); return el('section', {}, el('h2', {}, 'Mettre à jour'),
+  sync.length ? el('.entete.bloc', {}, el('div', {}, el('strong', {}, 'Comptes courants'), el('small', {}, dates.length ? `automatique · ${jour(dates.at(-1))}` : 'automatique')), el('button.go', {onclick: agir(async () => { const r = await envoyer('sync'); await charger(); bilan(r); }, 'En cours…')}, 'Synchroniser')) : null,
+  el('h3', {}, 'Livrets, PEA et prêts'),
+  el('ul.liste', {}, [['bourso', 'BoursoBank', 'Livrets, placements et prêts'], ['fortuneo', 'Fortuneo', 'PEA, placements et livrets'], ['sg', 'Société Générale', 'Livrets, placements et prêts']].map(([k, nom, quoi]) => {
+    const lus = E.comptes.filter(c => c.source === 'web' && c.id.startsWith(`web:${k}:`));
+    return el('li', {}, el('div', {}, el('strong', {}, nom), el('small', {}, lus.length ? `${lus.length} compte${lus.length > 1 ? 's' : ''} · ${jour(lus[0].solde_date)}` : quoi)), el('button.sec', {onclick: lireSite(k, nom)}, 'Actualiser')); })),
+  el('p.doux', {style: 'margin-top:12px'}, 'Une fenêtre s’ouvre sur le site de la banque : connecte-toi, l’app lit les soldes puis la referme. Ton mot de passe n’est ni lu ni enregistré. Tu as 6 minutes.')); };
+const relais = () => el('section', {}, el('h2', {}, 'App hébergée'), E.relais ? el('p', {}, 'Les soldes lus sur ce PC sont aussi envoyés à ', el('a', {href: E.relais}, 'ton app hébergée'), '.')
+  : el('p.doux', {}, 'Si tu installes l’app sur un serveur, relie-la ici : les livrets, le PEA et les prêts lus sur ce PC y seront envoyés.'),
+  el('details', {}, el('summary', {}, E.relais ? 'Changer de serveur' : 'Relier'), el('form.outils', {onsubmit: agir(async ev => { const f = ev.target.elements; await envoyer('relais', {adresse: f.adresse.value, code: f.code.value}); await charger(); dire('App hébergée reliée.'); }, 'Vérification…')},
+    champ('adresse', {required: true, placeholder: 'https://budget.….ts.net'}, 'Adresse'), champ('code', {required: true, inputMode: 'numeric', placeholder: '1234 5678'}, 'Code à 8 chiffres'), el('button.go', {}, 'Relier'))));
+const ajouter = () => el('section', {}, el('h2', {}, 'Ajouter un livret, un PEA ou un prêt'),
+  el('p.doux', {}, 'L’accès gratuit des banques ne donne que les comptes courants. Saisis ici les soldes que l’app ne sait pas lire : un rappel s’affiche quand un solde a plus d’un mois.'),
+  el('form.outils', {onsubmit: agir(async ev => { const f = ev.target.elements; await envoyer('ajouter', {nom: f.nom.value, banque: f.banque.value, type: f.type.value, solde: f.solde.value}); await charger(); dire('Compte ajouté.'); })},
+    el('label', {}, 'Nom', el('input', {name: 'nom', required: true, placeholder: 'ex. Livret A'})), el('label', {}, 'Banque', el('input', {name: 'banque', placeholder: 'ex. SG'})),
+    el('label', {}, 'Type', el('select', {name: 'type'}, options('epargne'))), el('label', {}, 'Solde (ou reste à rembourser)', el('input', {name: 'solde', required: true, inputMode: 'decimal', placeholder: 'ex. 1250,40'})), el('button.go', {}, 'Ajouter')));
+function importer() {
+  const qui = el('select', {name: 'compte', onchange: () => { nom.hidden = !!qui.value; }}, el('option', {value: ''}, 'Nouveau compte'), E.comptes.map(c => el('option', {value: c.id}, `${c.banque} ${c.nom}`.trim())));
+  const nom = el('label', {}, 'Nom du compte', el('input', {name: 'nom', placeholder: 'ex. Compte SG'}));
+  return el('section', {}, el('h2', {}, 'Importer un fichier CSV'), el('p.doux', {}, 'Solution de secours, à télécharger depuis le site web de ta banque. Les opérations déjà connues ne sont pas ajoutées deux fois.'),
+    el('form.outils', {onsubmit: agir(async ev => { const f = ev.target.elements; const o = new Uint8Array(await f.fichier.files[0].arrayBuffer()); let s = ''; for (const x of o) s += String.fromCharCode(x);
+      const r = await envoyer('csv', {contenu: btoa(s), compte: f.compte.value, nom: f.nom.value, solde: f.solde.value}); mois = ''; await charger();
+      dire(`${r.ajoutees} opération(s) ajoutée(s), ${r.deja} déjà connue(s)${r.ignorees ? `, ${r.ignorees} ligne(s) illisible(s)` : ''}.`); }, 'Import…')},
+      el('label', {}, 'Fichier', el('input', {name: 'fichier', type: 'file', accept: '.csv,.txt,.tsv', required: true})), el('label', {}, 'Vers', qui), nom,
+      el('label', {}, 'Solde actuel', el('input', {name: 'solde', inputMode: 'decimal', placeholder: 'ex. 1250,40'})), el('button.go', {}, 'Importer')));
+}
+
+
+// ---------- Association d'un appareil ----------
+function associerEcran() {
+  document.body.classList.add('seul'); document.title = 'Associer · Mon Budget';
+  const code = /^#associer\/(\d{8})$/.exec(location.hash)?.[1] || '', appareil = /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Mac/.test(navigator.userAgent) ? 'Mac' : 'Appareil';
+  if (contenu.querySelector('#association')) return;
+  contenu.replaceChildren(el('h1', {}, 'Associer cet appareil'), carte(null, el('p', {}, 'Ouvre Mon Budget sur un appareil déjà associé (ou sur le PC fixe), puis Comptes, puis « Associer un appareil ». Pour une app hébergée, le premier code s’affiche à la fin de l’installation.'),
+    el('form.outils', {id: 'association', onsubmit: agir(async ev => { const f = ev.target.elements; await envoyer('associer', {code: f.code.value, nom: f.nom.value}); location.replace('/'); }, 'Vérification…')},
+      champ('code', {required: true, inputMode: 'numeric', value: code, placeholder: '1234 5678', autocomplete: 'one-time-code'}, 'Code à 8 chiffres'), champ('nom', {value: appareil + (navigator.standalone ? ' (icône)' : '')}, 'Nom de l’appareil'), el('button.go', {}, 'Associer'))));
+}
+
+// ---------- Recherche partout (Ctrl K) ----------
+const palette = $('#palette');
+function ouvrirPalette() {
+  if (palette.open || !E) return;
+  const aller = h => () => { location.hash = h; }, simple = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const fixes = [...[...document.querySelectorAll('#onglets a')].map(a => [a.textContent.trim(), 'Page', aller(a.hash)]), ['Connecter une banque, importer un fichier', 'Page', aller('comptes/connexions')], ['iPhone, Mac et autres appareils', 'Page', aller('comptes/appareils')], ['Trier mes dépenses', 'Page', aller('trier')],
+    ...Object.entries(OUTILS).map(([k, o]) => [o[0], 'Outil · ' + o[1], aller('outils/' + k)]), [masque ? 'Afficher les montants' : 'Masquer les montants', 'Action', () => $('#masquer').click()], [mode === 'demo' ? 'Voir mes données' : 'Voir l’exemple', 'Action', () => basculer(mode === 'demo' ? 'reel' : 'demo')],
+    ...E.categories.map(c => [c, 'Catégorie', aller('operations/' + encodeURIComponent(c))])];
+  let n = 0, minuteur, l = [], pos = 0;
+  const liste = el('ul', {role: 'listbox', id: 'resultats'}), champ0 = el('input', {type: 'search', placeholder: 'Une page, un outil, une dépense, une action…', ariaLabel: 'Rechercher', autocomplete: 'off', role: 'combobox', 'aria-controls': 'resultats', 'aria-expanded': 'true',
+    oninput: () => { voir(); }, onkeydown: ev => {
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); if (l.length) viser((pos + (ev.key === 'ArrowDown' ? 1 : -1) + l.length) % l.length); }
+      if (ev.key === 'Enter') { ev.preventDefault(); l[pos] && choisir(l[pos]); } }});
+  const choisir = x => { palette.close(); x[2](); };
+  const viser = i => { pos = i; [...liste.children].forEach((e, j) => e.setAttribute('aria-selected', j === i)); liste.children[i]?.scrollIntoView({block: 'nearest'}); champ0.setAttribute('aria-activedescendant', l.length ? 'r' + i : ''); };
+  const poser = x => { l = x; liste.replaceChildren(...(l.length ? l.map((r, i) => el('li', {role: 'option', id: 'r' + i, onclick: () => choisir(r), onpointermove: () => { if (pos !== i) viser(i); }}, el('span', {}, r[0]), el('small.doux', {}, r[1]))) : [el('li.doux', {}, 'Rien trouvé.')])); viser(0); };
+  const voir = () => { const brut = champ0.value.trim(), q = simple(brut), moi = ++n; clearTimeout(minuteur);
+    const pages = fixes.filter(f => simple(f[0] + ' ' + f[1]).includes(q)).slice(0, q ? 6 : 9); poser(pages);
+    if (q.length > 1) minuteur = setTimeout(() => {
+      const plus = (p, f) => p.then(d => { if (moi === n && palette.open) { const garde = pos, neuf = f(d); if (neuf.length) { poser([...l, ...neuf]); viser(garde); } } }).catch(() => {});
+      plus(lire(`/api/operations?mode=${mode}&q=${encodeURIComponent(brut)}&cat=&sens=`), d => d.operations.slice(0, 5).map(o => [o.nom, `Opération · ${court(o.date)} · ${euros(o.montant)}`, () => { rechercheOp = brut; sensOp = ''; location.hash === '#operations' ? dessiner() : location.hash = 'operations'; }]));
+      plus(lire('/api/chercher?q=' + encodeURIComponent(brut)), d => d.slice(0, 4).map(t => [t.nom, `${t.genre} · ${t.place}`, () => allerTitre(t)]));
+    }, 200); };
+  palette.replaceChildren(champ0, liste); voir(); palette.showModal(); champ0.focus();
+}
+palette.addEventListener('click', ev => { if (ev.target === palette) palette.close(); });
+$('#chercher').onclick = $('#plus').onclick = ouvrirPalette;
+addEventListener('keydown', ev => { if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); ouvrirPalette(); }
+  // « / » : aller au champ de recherche de la page.
+  else if (ev.key === '/' && !ev.ctrlKey && !palette.open && !ev.target.closest?.('input,select,textarea')) { const c = contenu.querySelector('input[type=search]'); if (c) { ev.preventDefault(); c.focus(); c.select(); } } });
+
+// ---------- Navigation ----------
+const MERE = {trier: 'operations'};
+async function charger(discret) {
+  const e = await lireNeuf(`/api/etat?mode=${mode}&mois=${mois}`); E = e; mois = E.mois; derniereLecture = Date.now();
+  if (!discret) dessiner(); // sinon la page en cours garde son état
+}
+let relache;
+function dessiner() {
+  const [p, ...arg] = location.hash.slice(1).split('/'), page = PAGES[p] ? p : 'accueil', onglet = MERE[page] || page, haut = scrollY;
+  document.body.classList.remove('seul');
+  document.querySelectorAll('#onglets a').forEach(a => a.hash === '#' + onglet ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === mode));
+  const m = $('#masquer'); m.setAttribute('aria-pressed', masque); m.lastElementChild.textContent = masque ? 'Afficher les montants' : 'Masquer les montants'; m.setAttribute('aria-label', m.lastElementChild.textContent);
+  cacherBulle();
+  const blocs = [E.relais && mode === 'reel' && el('p.doux', {}, 'Copie locale de ton PC. ', el('a', {href: E.relais}, 'Ouvrir l’app hébergée, toujours à jour')), mode === 'demo' && !['actus', 'outils'].includes(page) && el('p.doux', {}, 'Comptes fictifs, cours réels. ', el('button.lien', {onclick: () => basculer('reel')}, 'Voir mes données')), ...PAGES[page](arg.join('/'))].flat(2).filter(Boolean);
+  contenu.style.minHeight = contenu.offsetHeight + 'px'; // la page ne remonte pas pendant qu'on la remplace
+  contenu.replaceChildren(...blocs); if (scrollY !== haut) scrollTo(0, haut);
+  clearTimeout(relache); relache = setTimeout(() => { contenu.style.minHeight = ''; }, 700);
+  document.title = (page === 'accueil' ? '' : (contenu.querySelector('h1')?.textContent || '') + ' · ') + 'Mon Budget';
+}
+// Chaque page retient sa position : « Précédent » ramène exactement où on était.
+history.scrollRestoration = 'manual';
+let poseY; const calme = matchMedia('(prefers-reduced-motion:reduce)');
+addEventListener('scroll', () => { clearTimeout(poseY); poseY = setTimeout(() => { history.replaceState({y: scrollY}, ''); }, 200); }, {passive: true});
+addEventListener('hashchange', () => { clearTimeout(poseY); if (!E) return; const y = history.state?.y || 0; dire(''); contenu.style.minHeight = ''; dessiner(); if (!y) contenu.style.minHeight = ''; scrollTo(0, y); if (!calme.matches) contenu.animate({opacity: [.35, 1]}, {duration: 110, easing: 'ease-out'}); });
+$('#masquer').onclick = () => { masque = !masque; localStorage.masque = masque ? '1' : ''; if (E) dessiner(); };
+$('#modes').onclick = ev => basculer(ev.target.dataset.mode);
+async function basculer(m) { if (!m || m === mode) return; mode = localStorage.mode = m; mois = ''; suggestions = {}; passes.clear(); dire(''); try { await charger(); await synchroAuto(); } catch (e) { dire(panne(e)); } }
+// Synchro à l'ouverture si la dernière date de plus de 6 h (les banques limitent à environ 4 par jour).
+async function synchroAuto() {
+  if (autoFait || mode !== 'reel' || E.relais) return; // hébergée : c'est le serveur qui synchronise
+  autoFait = true;
+  const l = E.comptes.filter(c => c.source === 'sync' && c.uid);
+  if (!l.some(c => !c.maj || Date.now() - new Date(c.maj) > 6 * 3600e3)) return;
+  dire('Synchronisation en cours…');
+  try { const r = await envoyer('sync'); await charger(); bilan(r); } catch (e) { dire(panne(e)); }
+}
+// Prépare les pages lourdes pendant que rien ne se passe, une à la fois.
+async function preparer() {
+  for (const u of [`/api/flux?mode=${mode}&periode=${periode}&mois=${E.mois}`, '/api/marches', '/api/actus', '/api/titres?mode=' + mode]) {
+    await new Promise(r => (window.requestIdleCallback || setTimeout)(r)); try { await lire(u); } catch (e) { return; }
+  }
+}
+setInterval(() => { if (!document.hidden) fetch('/api/vivant').catch(() => {}); }, 5 * 60e3); // garde l'app éveillée tant que la page est ouverte
+// De retour sur l'app après une pause : données fraîches, sauf si une saisie est en cours.
+document.addEventListener('visibilitychange', () => { if (!document.hidden && E && Date.now() - derniereLecture > 10 * 60e3 && !/INPUT|SELECT/.test(document.activeElement?.tagName)) { oublier(); charger().catch(e => dire(panne(e))); } });
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
+charger().then(() => { preparer(); return synchroAuto(); }).catch(e => { if (!(e instanceof NonAssocie)) { dire(panne(e)); if (!E) contenu.replaceChildren(el('h1', {}, 'Connexion impossible'), carte(null, el('p', {}, panne(e)), el('button.go', {onclick: () => location.reload()}, 'Réessayer'))); } });
