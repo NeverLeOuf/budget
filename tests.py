@@ -356,6 +356,91 @@ class Tests(unittest.TestCase):
         finally:
             s.shutdown()
 
+    def test_partage(self):
+        """Un invité lit les comptes choisis, et rien d'autre, quoi qu'il demande."""
+        import appareils, http.client
+        db = base.ouvrir(Path(tempfile.mkdtemp()) / "x.db")
+        serveur.bases.update(reel=db, demo=demo.creer())
+        j = lambda n: (date.today() - timedelta(days=n)).isoformat()
+        db.executemany("INSERT INTO comptes(id,nom,banque,type,solde,source,uid,session,part) VALUES(?,?,?,?,?,?,?,?,?)", [
+            ("joint", "Compte commun", "Banque X", "courant", 100000, "sync", "UID-SECRET", "SESSION-SECRETE", 50), ("prive", "Compte PRIVE", "Banque Y", "courant", 777700, "manuel", None, None, 100)])
+        db.executemany("INSERT INTO operations(id,compte,date,libelle,montant,note,rembourse) VALUES(?,?,?,?,?,?,?)", [
+            (1, "joint", j(3), "CARTE X1 LIDL", -5000, "NOTE-SECRETE", None), (2, "prive", j(3), "CARTE X1 BIJOUTIER CACHE", -90000, None, None), (3, "joint", j(1), "VIR RECU REMBOURSEMENT", 4000, None, 2)])
+        db.execute("INSERT INTO regles VALUES('REGLE SECRETE','Achats')"); db.execute("INSERT INTO budgets VALUES('Courses',12345)")
+        db.execute("INSERT INTO objectifs(nom,cible,deja,echeance) VALUES('OBJECTIF SECRET',100,0,'2099-01-01')"); db.execute("INSERT INTO historique VALUES(?,?)", (j(1), 877700))
+        db.commit()
+        s = serveur.ThreadingHTTPServer(("127.0.0.1", 0), serveur.Page)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        def code(chemin, corps=None, cookie=""):
+            c = http.client.HTTPConnection("127.0.0.1", s.server_port, timeout=10)
+            c.request("GET" if corps is None else "POST", "/api/" + chemin, corps and json.dumps(corps), {"Host": "pc.tigre.ts.net", "X-Forwarded-For": "100.64.0.2", "X-Budget": "1", "Cookie": cookie})
+            r = c.getresponse(); t = r.read().decode(); c.close(); return r.status, t, (r.getheader("Set-Cookie") or "").split(";")[0]
+        try:
+            for faux in ({"comptes": [], "personne": "Alex"}, {"comptes": ["inconnu"], "personne": "Alex"}, {"comptes": ["joint"], "personne": " "}):
+                with self.assertRaises(banque.Erreur): serveur.action("code", db, dict(faux))
+            invitation = serveur.action("code", db, {"comptes": ["joint"], "personne": "Alex"})["code"]
+            k = code("associer", {"code": invitation, "nom": "iPhone"})[2]
+            for u in ("etat?mode=reel", "etat?mode=demo", "etat", "flux?mode=reel&periode=12", "annee?mode=reel", "operations?mode=reel", "operations?mode=reel&q=bijoutier", "export?mode=reel"):
+                t, corps, _ = code(u, cookie=k)
+                self.assertEqual(t, 200, u)
+                for secret in ("PRIVE", "BIJOUTIER", "Bijoutier", "SECRE", "7777", "8777", "12345", "Banque Y"): self.assertNotIn(secret, corps, (u, secret))
+            e = json.loads(code("etat?mode=reel", cookie=k)[1])
+            self.assertEqual(([c["solde"] for c in e["comptes"]], e["patrimoine"]["total"], e["invite"], e["plan"], e["budgets"], e["objectifs"]), ([100000], 100000, True, None, {}, []))
+            for u in ("titres?mode=reel", "appareils", "banques", "marches", "remboursables?mode=reel&id=3", "sujets?s=bourse"): self.assertEqual(code(u, cookie=k)[0], 403, u)
+            for a in [*serveur.LOCALES, "categorie", "compte", "ajouter", "supprimer", "sync", "csv", "code", "soldes", "appareil-supprimer", "avis", "ranger", "cle"]:
+                self.assertEqual(code(a, {"mode": "reel", "id": 1}, k)[0], 403, a)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM operations").fetchone()[0], 3)
+            # Le propriétaire voit qui a accès à quoi. Un code normal, créé ensuite, redonne bien un accès complet.
+            self.assertEqual([(a["nom"], a["partage"]) for a in serveur.partage.lister(db)], [("Alex · iPhone", ["Compte commun"])])
+            moi = code("associer", {"code": serveur.action("code", db, {})["code"], "nom": "Mac"})[2]
+            self.assertEqual(len(json.loads(code("etat?mode=reel", cookie=moi)[1])["comptes"]), 2)
+            serveur.action("appareil-supprimer", db, {"id": serveur.partage.lister(db)[0]["id"]})
+            self.assertEqual(code("etat?mode=reel", cookie=k)[0], 401)
+        finally:
+            s.shutdown()
+
+    def test_part_et_remboursement(self):
+        db = base.ouvrir(":memory:")
+        db.executemany("INSERT INTO comptes(id,nom,type,solde,part) VALUES(?,?,'courant',?,?)", [("a", "A", 100000, 100), ("j", "Joint", 40001, 50)])
+        db.executemany("INSERT INTO operations(id,compte,date,libelle,montant,categorie) VALUES(?,?,?,?,?,?)", [
+            (1, "j", "2026-12-02", "LIDL", -6000, None), (2, "a", "2026-11-10", "DENTISTE", -30000, "Santé"), (3, "a", "2026-12-05", "VIR MUTU EXEMPLE", 20000, None), (4, "a", "2026-12-06", "SALAIRE", 200000, None)])
+        e = analyse.etat(db, "2026-12", AUJ)
+        self.assertEqual((e["patrimoine"]["total"], e["depenses"][0]["total"]), (120000, 3000))  # la moitié du joint
+        o = next(o for o in e["operations"] if o["id"] == 1)
+        self.assertEqual((o["montant"], o["entier"]), (-3000, -6000))
+        self.assertEqual(analyse.chercher(db, "60,00", aujourdhui=AUJ)["n"], 1)
+        self.assertEqual([o["id"] for o in analyse.remboursables(db, 3)], [2, 1])
+        self.assertEqual(analyse.remboursables(db, 1), [])
+        with self.assertRaises(banque.Erreur): serveur.rembourser(db, {"id": 3, "depense": 4})
+        serveur.rembourser(db, {"id": 3, "depense": 2})
+        e = analyse.etat(db, "2026-12", AUJ)
+        self.assertEqual((e["revenus"], e["total"]), (200000, 3000))  # ni revenu, ni dépense négative
+        self.assertEqual(analyse.etat(db, "2026-11", AUJ)["total"], 10000)  # 300 € payés, 200 € rendus
+        a = analyse.annee(db, 2026, AUJ)
+        self.assertEqual((a["revenus"], a["depenses"]), (200000, 13000))
+        f = analyse.flux(db, "3", aujourdhui=AUJ)
+        self.assertEqual((f["revenus"], f["depenses"]), (200000, 13000))
+        serveur.noter(db, {"id": 2, "note": " couronne  #dents "})
+        self.assertEqual([o["note"] for o in analyse.chercher(db, "#dents", aujourdhui=AUJ)["operations"]], ["couronne #dents"])
+        serveur.rembourser(db, {"id": 3})
+        self.assertEqual(analyse.etat(db, "2026-12", AUJ)["revenus"], 220000)
+
+    def test_versements_identiques(self):
+        """Les deux titulaires versent 200 € le même jour : c'est bien le tien qui est relié à ton virement."""
+        db = base.ouvrir(":memory:")
+        db.executemany("INSERT INTO comptes(id,nom,type,solde,part) VALUES(?,?,'courant',0,?)", [("a", "A", 100), ("j", "J", 50)])
+        db.executemany("INSERT INTO operations(id,compte,date,libelle,montant,categorie) VALUES(?,?,?,?,?,?)", [
+            (1, "a", "2026-12-02", "VIR VERS JOINT", -20000, None), (2, "j", "2026-12-02", "VIR RECU MOI", 20000, None), (3, "j", "2026-12-02", "VIR RECU ALEX", 20000, "Virement interne")])
+        self.assertEqual({o["cat"] for o in analyse.charger(db)}, {"Virement interne"})
+        self.assertEqual(sum(o["montant"] for o in analyse.charger(db)), 0)
+
+    def test_synchro_en_panne(self):
+        db = base.ouvrir(":memory:")
+        db.executemany("INSERT INTO sessions VALUES(?,?,?)", [("ok", "B", "2027-05-01"), ("fini", "C", "2026-12-01")])
+        db.executemany("INSERT INTO comptes(id,nom,type,solde,source,maj,session) VALUES(?,?,'courant',1,'sync',?,?)", [
+            ("a", "Muet", "2026-12-15T10:00", "ok"), ("b", "Frais", "2026-12-22T10:00", "ok"), ("c", "Expiré", "2026-12-01T10:00", "fini")])
+        self.assertEqual([a["titre"] for a in analyse.etat(db, aujourdhui=AUJ)["alertes"] if a["type"] in ("panne", "session")], ["Muet ne se met plus à jour", "C : accès à renouveler"])
+
     def test_heberge(self):
         """Soldes envoyés par le PC : vérifiés puis enregistrés, uniquement depuis un appareil associé."""
         import appareils, demo, http.client, serveur, threading

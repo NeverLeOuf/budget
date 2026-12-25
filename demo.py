@@ -12,9 +12,10 @@ def creer(aujourdhui=None):
     db = base.ouvrir(":memory:")
     db.executemany("INSERT INTO comptes(id,nom,banque,type,solde,solde_date,source,maj) VALUES(?,?,?,?,?,?,'demo',?)", [
         ("c1", "Compte courant", "Banque A (exemple)", "courant", 78640, auj.isoformat(), auj.isoformat()),
-        ("c2", "Compte joint loisirs", "Banque B (exemple)", "courant", 14210, auj.isoformat(), auj.isoformat()),
+        ("c2", "Compte joint", "Banque B (exemple)", "courant", 14210, auj.isoformat(), auj.isoformat()),
         ("c3", "Livret", "Banque A (exemple)", "epargne", 320000, auj.isoformat(), auj.isoformat()),
         ("c4", "Prêt étudiant", "Banque A (exemple)", "pret", -845000, auj.isoformat(), auj.isoformat())])
+    db.execute("UPDATE comptes SET part=50 WHERE id='c2'")
     db.execute("UPDATE comptes SET details=? WHERE id='c4'", (json.dumps({"initial": 1200000, "mensualite": 14250, "taux": 1.1,
                "prochaine": (auj + timedelta(days=21)).isoformat(), "fin": (auj + timedelta(days=1830)).isoformat()}),))
     # Dates relatives à aujourd'hui, pour que l'exemple soit toujours parlant.
@@ -55,6 +56,11 @@ def creer(aujourdhui=None):
         lignes += [("c1", d, "VIR VERS COMPTE JOINT", -20000), ("c2", d, "VIR RECU COMPTE COURANT", 20000),
                    ("c1", d, "VIR VERS LIVRET", -10000), ("c3", d, "VIR RECU COMPTE COURANT", 10000)]
     db.executemany("INSERT INTO operations(compte,date,libelle,montant) VALUES(?,?,?,?)", lignes)
+    for n in range(0, 8):  # l'autre moitié du compte joint, versée par l'autre personne
+        db.execute("INSERT INTO operations(compte,date,libelle,montant,categorie) VALUES('c2',?,'VIR RECU ALEX EXEMPLE',20000,'Virement interne')", ((auj - timedelta(days=16 + round(30.44 * n))).isoformat(),))
+    dentiste = db.execute("INSERT INTO operations(compte,date,libelle,montant,note) VALUES('c1',?,'CARTE X1234 DENTAIRE EXEMPLE',-12000,'Détartrage et soin')", ((auj - timedelta(days=12)).isoformat(),)).lastrowid
+    db.execute("INSERT INTO operations(compte,date,libelle,montant,rembourse) VALUES('c1',?,'VIR RECU ASSURANCE EXEMPLE',8400,?)", ((auj - timedelta(days=2)).isoformat(), dentiste))
+    db.execute("UPDATE operations SET note='#weekend à Lille' WHERE (libelle LIKE '%SNCF%' OR libelle LIKE '%BURGER%') AND date>?", ((auj - timedelta(days=40)).isoformat(),))
     db.executemany("INSERT INTO suivis VALUES(?,?,?,?)", [("MC.PA", "LVMH", 350, None), ("AIR.PA", "Airbus", None, None), ("ASML.AS", "ASML", None, None), ("AAPL", "Apple", None, None)])
     db.executemany("INSERT INTO positions(symbole,nom,quantite,pru) VALUES(?,?,?,?)", [
         ("CW8.PA", "Amundi MSCI World", 4, 520), ("AI.PA", "Air Liquide", 6, 158), ("TTE.PA", "TotalEnergies", 12, 61)])

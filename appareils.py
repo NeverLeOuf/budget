@@ -25,9 +25,10 @@ _code = {}
 _verrou = threading.Lock()
 
 
-def nouveau_code():
+def nouveau_code(comptes=None, personne=""):
+    """comptes : None pour un de tes appareils, sinon la liste des comptes qu'un invité pourra lire."""
     with _verrou:
-        _code.update(valeur=f"{secrets.randbelow(10 ** 8):08d}", fin=time.monotonic() + DUREE, essais=ESSAIS, usages=USAGES)
+        _code.update(comptes=comptes, personne=personne, valeur=f"{secrets.randbelow(10 ** 8):08d}", fin=time.monotonic() + DUREE, essais=ESSAIS, usages=USAGES)
         return _code["valeur"]
 
 
@@ -45,12 +46,15 @@ def associer(db, code, nom):
             if not _code["essais"]:
                 _code.clear()
             raise Erreur("Code incorrect.")
+        comptes, personne = _code["comptes"], _code["personne"]
         _code["usages"] -= 1
         if not _code["usages"]:
             _code.clear()
     jeton = secrets.token_urlsafe(32)
-    db.execute("INSERT INTO appareils(jeton,nom,cree,vu) VALUES(?,?,?,?)",
-               (_empreinte(jeton), (str(nom).strip() or "Appareil")[:60], *[datetime.now().isoformat(timespec="minutes")] * 2))
+    nom = (str(nom).strip() or "Appareil")[:60]
+    db.execute("INSERT INTO appareils(jeton,nom,cree,vu,comptes) VALUES(?,?,?,?,?)",
+               (_empreinte(jeton), f"{personne} · {nom}" if personne else nom, *[datetime.now().isoformat(timespec="minutes")] * 2,
+                None if comptes is None else json.dumps(comptes)))
     db.commit()
     return jeton
 
@@ -64,6 +68,12 @@ def reconnu(db, jeton):
         db.execute("UPDATE appareils SET vu=? WHERE jeton=?", (maintenant, e))
         db.commit()
     return bool(r)
+
+
+def invite(db, jeton):
+    """None pour un de tes appareils ; pour un invité, les identifiants des seuls comptes qu'il peut lire."""
+    r = db.execute("SELECT comptes FROM appareils WHERE jeton=?", (_empreinte(jeton),)).fetchone()
+    return json.loads(r[0]) if r and r[0] is not None else None
 
 
 def oublier(db, jeton):
