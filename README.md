@@ -2,6 +2,8 @@
 
 Tes finances sur ton PC : flux d'argent, budget, patrimoine, Bourse, actualités et simulateurs. Python et SQLite, aucune dépendance.
 
+Installer sur CachyOS ou Arch : télécharger `Mon_Budget-x86_64.AppImage` dans la [dernière release](https://github.com/NeverLeOuf/budget/releases/latest), puis la déposer dans la page AppImage de Shelly, le gestionnaire de paquets de CachyOS. L'app est copiée dans `~/.local/share/mon-budget-app/`, qu'il faut supprimer à la main après une désinstallation.
+
 Lancer : « Mon Budget » dans le menu, ou `./lancer`. Tests : `python3 tests.py` (Brave ou Chromium requis).
 
 | Fichier | Rôle |
@@ -15,10 +17,11 @@ Lancer : « Mon Budget » dans le menu, ou `./lancer`. Tests : `python3 tests.py
 | `claude_avis.py` | Synthèse d'un titre par Claude Code, sur demande |
 | `appareils.py` | Accès depuis l'iPhone et le Mac : Tailscale et codes d'association |
 | `partage.py` | Ce que voit une personne invitée : les comptes choisis, en lecture seule |
-| `mon-budget.service` | Lancement en continu, facultatif : `systemctl --user enable --now ~/Projets/budget/mon-budget.service` |
+| `mon-budget.service` | Lancement en continu, facultatif : `systemctl --user enable --now ~/Projets/budget/mon-budget.service`, ou `~/.local/share/mon-budget-app/mon-budget.service` avec l'AppImage |
+| `paquet/` | L'AppImage : `paquet/construire` la fabrique, `AppRun` l'installe et la lance |
 | `heberger` | Installe ou met à jour l'app sur ton serveur : `./heberger ubuntu@adresse` ; ajouter `sauver` pour rapporter une copie des données |
 | `web/` | Interface |
-| `NOUVEAUTES.md` | Versions : celle du haut est publiée en release à chaque fusion (`.github/workflows/release.yml`) |
+| `NOUVEAUTES.md` | Versions : celle du haut est publiée en release, avec son AppImage, à chaque fusion (`.github/workflows/release.yml`) |
 
 Données : `~/.local/share/mon-budget/` (`budget.db` : tes comptes ; `marche.db` : cours et presse gardés un temps, supprimable).
 

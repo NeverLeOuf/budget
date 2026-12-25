@@ -1,4 +1,4 @@
-# Publie en release la version en haut de NOUVEAUTES.md, si elle ne l'est pas encore.
+# Publie en release, avec son AppImage, la version en haut de NOUVEAUTES.md, si elle ne l'est pas encore.
 name: Release
 on:
   push:
@@ -21,4 +21,8 @@ jobs:
           publiees=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name')
           if grep -qxF "v$version" <<< "$publiees"; then echo "v$version est déjà publiée."; exit 0; fi
           awk '/^## /{n++; next} n==1' nouveautes.md > texte.md
-          gh release create "v$version" --target "$GITHUB_SHA" --title "Mon Budget $version" --notes-file texte.md
+          mkdir code
+          gh api "repos/$GH_REPO/tarball/$GITHUB_SHA" | tar xz -C code --strip-components=1
+          command -v mksquashfs >/dev/null || { sudo apt-get update -q; sudo apt-get install -qy squashfs-tools; }
+          code/paquet/construire "$version" .
+          gh release create "v$version" Mon_Budget-x86_64.AppImage --target "$GITHUB_SHA" --title "Mon Budget $version" --notes-file texte.md

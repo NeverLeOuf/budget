@@ -2,6 +2,14 @@
 
 La section du haut est publiée en release à chaque fusion dans `main`, si sa version ne l'est pas encore.
 
+## 1.1.0
+
+### Nouveautés
+
+- **Installation simple sur CachyOS** : télécharge `Mon_Budget-x86_64.AppImage` ci-dessous, puis dépose-la dans la page AppImage de Shelly. Mon Budget apparaît dans le menu.
+
+Tes données restent dans `~/.local/share/mon-budget/` : une installation existante les retrouve telles quelles. Si le lancement en continu était activé, il passe sur la nouvelle installation.
+
 ## 1.0.0
 
 Première version publiée de Mon Budget.

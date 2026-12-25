@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Mon Budget
+Comment=Finances personnelles, sur ton PC
+Exec=mon-budget
+Icon=mon-budget
+Terminal=false
+Categories=Office;Finance;
