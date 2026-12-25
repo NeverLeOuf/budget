@@ -18,6 +18,7 @@ Lancer : « Mon Budget » dans le menu, ou `./lancer`. Tests : `python3 tests.py
 | `mon-budget.service` | Lancement en continu, facultatif : `systemctl --user enable --now ~/Projets/budget/mon-budget.service` |
 | `heberger` | Installe ou met à jour l'app sur ton serveur : `./heberger ubuntu@adresse` ; ajouter `sauver` pour rapporter une copie des données |
 | `web/` | Interface |
+| `NOUVEAUTES.md` | Versions : celle du haut est publiée en release à chaque fusion (`.github/workflows/release.yml`) |
 
 Données : `~/.local/share/mon-budget/` (`budget.db` : tes comptes ; `marche.db` : cours et presse gardés un temps, supprimable).
 
