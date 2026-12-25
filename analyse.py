@@ -125,7 +125,36 @@ def ajouter_mois(d, n=1):
     return date(an, mois, min(d.day, calendar.monthrange(an, mois)[1]))
 
 
+def ma_part(montant, part):
+    """Ta part d'un montant, arrondie au centime ; un compte à 100 % ne change pas."""
+    return montant if part == 100 or montant is None else round(montant * part / 100)
+
+
+def lire_comptes(db):
+    """Les comptes prêts à afficher. « solde » est ta part ; « entier » n'existe que pour un compte partagé."""
+    res = []
+    for r in db.execute("SELECT * FROM comptes ORDER BY type, banque, nom"):
+        c = habiller(dict(r) | {"details": json.loads(r["details"] or "null")})
+        if c["part"] != 100:
+            c["entier"], c["solde"] = c["solde"], ma_part(c["solde"], c["part"])
+            if c["details"]:
+                c["details"] |= {k: ma_part(c["details"][k], c["part"]) for k in ("initial", "mensualite") if c["details"].get(k)}
+        res.append(c)
+    return res
+
+
+def nettes(ops):
+    """Pour les bilans : un remboursement relié s'efface et réduit d'autant la dépense, au mois de la dépense."""
+    recu = defaultdict(int)
+    for o in ops:
+        if o["rembourse"]:
+            recu[o["rembourse"]] += o["montant"]
+    return [o | {"montant": o["montant"] + recu[o["id"]]} if o["id"] in recu else o for o in ops if not o["rembourse"]]
+
+
 def charger(db):
+    """Toutes les opérations, de la plus récente à la plus ancienne. « montant » est ta part, « entier » le montant de la banque."""
+    parts = dict(db.execute("SELECT id, part FROM comptes").fetchall())
     regles = dict(db.execute("SELECT cle, categorie FROM regles").fetchall())
     ops = [dict(r) for r in db.execute("SELECT * FROM operations ORDER BY date DESC, id DESC")]
     par_montant = defaultdict(list)
@@ -137,7 +166,8 @@ def charger(db):
     for o in reversed(ops):
         if o["montant"] >= 0 or o["id"] in internes:
             continue
-        for p in par_montant.get(-o["montant"], []):
+        # Un versement identique de l'autre titulaire peut tomber les mêmes jours : celui que tu n'as pas classé, et le plus proche, d'abord.
+        for p in sorted(par_montant.get(-o["montant"], []), key=lambda p: (bool(p["categorie"] or regles.get(p["cle"])), abs((p["jour"] - o["jour"]).days))):
             if (p["compte"] != o["compte"] and p["id"] not in internes
                     and abs((p["jour"] - o["jour"]).days) <= 3
                     and re.search(r"\bVIR", simplifier(o["libelle"] + " " + p["libelle"]))):
@@ -152,7 +182,29 @@ def charger(db):
             o["cat"] = next((c for c, m in MOTS if m.search(t)), None)
             if not o["cat"]:
                 o["cat"] = "Revenus" if o["montant"] > 0 else "Autres"
+    par_id = {o["id"]: o for o in ops}
+    for o in ops:
+        d = par_id.get(o["rembourse"])
+        o["rembourse"] = d["id"] if d else None  # la dépense a pu disparaître
+        if d:
+            o["cat"], o["rembourse_nom"] = d["cat"], nom_lisible(d["libelle"], d["montant"])
+        o["entier"], o["montant"] = o["montant"], ma_part(o["montant"], parts.get(o["compte"], 100))
+    for o in ops:
+        if o["rembourse"]:
+            par_id[o["rembourse"]]["recu"] = par_id[o["rembourse"]].get("recu", 0) + o["montant"]
     return ops
+
+
+def remboursables(db, ident):
+    """Dépenses qu'une rentrée peut rembourser : les six mois d'avant, celles d'un montant suffisant d'abord."""
+    ops = charger(db)
+    r = next((o for o in ops if o["id"] == ident and o["montant"] > 0), None)
+    if not r:
+        return []
+    l = [o for o in ops if o["montant"] < 0 and o["cat"] not in HORS_DEPENSES and 0 <= (r["jour"] - o["jour"]).days <= 183]
+    l.sort(key=lambda o: (-o["montant"] - o.get("recu", 0) < r["montant"], (r["jour"] - o["jour"]).days))
+    noms = noms_courts(lire_comptes(db))
+    return [ligne(o, noms) for o in l[:60]]
 
 
 def _mensuel(groupe):
@@ -291,8 +343,9 @@ def previsions(solde, ops, reg, courants, auj, jours=91):
 
 def etat(db, mois=None, aujourdhui=None):
     auj = aujourdhui or date.today()
-    comptes = [habiller(dict(r) | {"details": json.loads(r["details"] or "null")}) for r in db.execute("SELECT * FROM comptes ORDER BY type, banque, nom")]
+    comptes = lire_comptes(db)
     ops = charger(db)
+    bilan = nettes(ops)
     reg = regulieres(ops, auj)
     courants = {c["id"] for c in comptes if c["type"] == "courant" and c["solde"] is not None}
     solde = sum(c["solde"] for c in comptes if c["id"] in courants)
@@ -353,7 +406,7 @@ def etat(db, mois=None, aujourdhui=None):
 
     def par_categorie(m, jusqua):
         t = defaultdict(int)
-        for o in ops:
+        for o in bilan:
             if o["date"][:7] == m and o["jour"].day <= jusqua and o["cat"] not in HORS_DEPENSES:
                 if o["montant"] < 0 or o["cat"] != "Revenus":
                     t[o["cat"]] -= o["montant"]  # un remboursement réduit la dépense
@@ -367,7 +420,7 @@ def etat(db, mois=None, aujourdhui=None):
     cats = [{"nom": c, "total": v,
              "habitude": round(sum(r[c] for r in refs) / len(refs)) if refs else None}
             for c, v in sorted(ce_mois.items(), key=lambda x: -x[1]) if v > 0]
-    revenus = sum(o["montant"] for o in ops
+    revenus = sum(o["montant"] for o in bilan
                   if o["date"][:7] == mois and o["cat"] == "Revenus" and o["montant"] > 0)
 
     # Alertes
@@ -395,6 +448,10 @@ def etat(db, mois=None, aujourdhui=None):
         if c["source"] in ("manuel", "web") and c["solde_date"] and (auj - date.fromisoformat(c["solde_date"])).days > (365 if c["type"] == "bien" else 35):
             alertes.append({"niveau": "info", "titre": f"{c['titre']} : solde à actualiser", "type": "ancien",
                             "date": c["solde_date"]})
+    finies = {r["id"] for r in db.execute("SELECT * FROM sessions") if r["fin"][:10] <= auj.isoformat()}  # déjà signalées plus bas
+    for c in comptes:
+        if c["source"] == "sync" and c["maj"] and c["session"] not in finies and (auj - date.fromisoformat(c["maj"][:10])).days > 3:
+            alertes.append({"niveau": "attention", "titre": f"{noms_courts([c])[c['id']]} ne se met plus à jour", "type": "panne", "date": c["maj"][:10]})
     for ses in db.execute("SELECT * FROM sessions"):
         reste = (date.fromisoformat(ses["fin"][:10]) - auj).days
         if reste <= 14:
@@ -402,7 +459,7 @@ def etat(db, mois=None, aujourdhui=None):
                             "type": "session", "date": ses["fin"][:10]})
 
     noms = noms_courts(comptes)
-    ess, trier = essentiel(ops, auj), a_trier(ops, ajouter_mois(auj, -12))
+    ess, trier = essentiel(bilan, auj), a_trier(ops, ajouter_mois(auj, -12))
     frais = frais_banque(ops, noms, auj)
     patrimoine = defaultdict(int)
     for c in comptes:
@@ -509,14 +566,14 @@ def chercher(db, q="", cat="", limite=1000, sens="", periode="", aujourdhui=None
         dedans = lambda m: m >= debut
     else:
         dedans = lambda m: True
-    comptes = [habiller(dict(r)) for r in db.execute("SELECT * FROM comptes")]
+    comptes = lire_comptes(db)
     mots, noms, bruts = simplifier(q).split(), noms_courts(comptes), {c["id"]: c["nom"] for c in comptes}
     trouves, par_mois, premier = [], defaultdict(int), None
     for o in charger(db):
         premier = min(premier or o["date"][:7], o["date"][:7])
         if cats and o["cat"] not in cats or sens and sens != sens_de(o):
             continue
-        t = simplifier(f"{o['libelle']} {o['cat']} {nom_lisible(o['libelle'], o['montant'])} {noms.get(o['compte'], '')} {bruts.get(o['compte'], '')} {o['date']} {abs(o['montant']) / 100:.2f}".replace(".", ","))
+        t = simplifier(f"{o['libelle']} {o['cat']} {nom_lisible(o['libelle'], o['montant'])} {noms.get(o['compte'], '')} {bruts.get(o['compte'], '')} {o['date']} {abs(o['montant']) / 100:.2f} {abs(o['entier']) / 100:.2f} {o['note'] or ''}".replace(".", ","))
         if all(m.replace(".", ",") in t for m in mots):
             par_mois[o["date"][:7]] += o["montant"]
             if dedans(o["date"][:7]):
@@ -529,7 +586,7 @@ def chercher(db, q="", cat="", limite=1000, sens="", periode="", aujourdhui=None
 def annee(db, an=None, aujourdhui=None):
     """Bilan d'une année, comparé à la précédente sur la même période (du 1er janvier au même jour)."""
     auj = aujourdhui or date.today()
-    ops = [o for o in charger(db) if o["jour"] <= auj]
+    ops = [o for o in nettes(charger(db)) if o["jour"] <= auj]
     ans = sorted({o["jour"].year for o in ops}, reverse=True)
     if not ans:
         return {"annees": []}
@@ -567,13 +624,15 @@ def annee(db, an=None, aujourdhui=None):
 
 
 def ligne(o, noms):
-    return {"id": o["id"], "date": o["date"], "libelle": o["libelle"], "nom": nom_lisible(o["libelle"], o["montant"]), "montant": o["montant"], "cat": o["cat"], "compte": noms.get(o["compte"], ""), "cle": o["cle"]}
+    return {"id": o["id"], "date": o["date"], "libelle": o["libelle"], "nom": nom_lisible(o["libelle"], o["montant"]), "montant": o["montant"], "cat": o["cat"], "compte": noms.get(o["compte"], ""), "cle": o["cle"],
+            **({"entier": o["entier"]} if o["entier"] != o["montant"] else {}), **({"note": o["note"]} if o["note"] else {}),
+            **({"rembourse": o["rembourse_nom"]} if o["rembourse"] else {}), **({"recu": o["recu"]} if o.get("recu") else {})}
 
 
 def flux(db, periode="mois", mois=None, aujourdhui=None):
     """D'où vient l'argent, où il va. Entrées et sorties s'équilibrent toujours au centime près."""
     auj = aujourdhui or date.today()
-    ops = charger(db)
+    ops = nettes(charger(db))
     courants = {r[0] for r in db.execute("SELECT id FROM comptes WHERE type='courant'")}
     ops = [o for o in ops if o["compte"] in courants and o["jour"] <= auj]
     if periode == "mois":

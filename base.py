@@ -26,6 +26,11 @@ CREATE TABLE IF NOT EXISTS positions(id INTEGER PRIMARY KEY, symbole TEXT NOT NU
 CREATE TABLE IF NOT EXISTS appareils(jeton TEXT PRIMARY KEY, nom TEXT NOT NULL, cree TEXT NOT NULL, vu TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS historique(jour TEXT PRIMARY KEY, total INTEGER NOT NULL);
 """
+# Ajoutées après coup : une base plus ancienne les reçoit à l'ouverture.
+COLONNES = [("comptes", "details", "TEXT"),
+            ("comptes", "part", "INTEGER NOT NULL DEFAULT 100"),  # ta part d'un compte joint, en %
+            ("operations", "note", "TEXT"), ("operations", "rembourse", "INTEGER"),  # la dépense que cette rentrée rembourse
+            ("appareils", "comptes", "TEXT")]  # NULL : tes appareils ; sinon les seuls comptes montrés à un invité
 
 
 def ouvrir(chemin=None):
@@ -39,8 +44,9 @@ def ouvrir(chemin=None):
     db = sqlite3.connect(str(chemin), check_same_thread=False)
     db.row_factory = sqlite3.Row
     db.executescript(SCHEMA)
-    if "details" not in [r[1] for r in db.execute("PRAGMA table_info(comptes)")]:
-        db.execute("ALTER TABLE comptes ADD COLUMN details TEXT")
+    for table, colonne, genre in COLONNES:
+        if colonne not in [r[1] for r in db.execute(f"PRAGMA table_info({table})")]:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {colonne} {genre}")
     return db
 
 

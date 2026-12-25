@@ -26,6 +26,7 @@ import bourse
 import claude_avis
 import demo
 import fenetre
+import partage
 
 PORT = int(os.environ.get("BUDGET_PORT", 8765))
 WEB = Path(__file__).resolve().parent / "web"
@@ -37,6 +38,7 @@ VEILLE = 30 * 60  # arrêt automatique sans page ouverte
 PERMANENT = os.environ.get("BUDGET_PERMANENT") == "1"  # lancé par systemd : reste allumé et synchronise seul
 HEBERGE = os.environ.get("BUDGET_HEBERGE") == "1"  # sur un serveur sans écran : les appareils associés gèrent tout
 SUR_PC = {"epargne", "cle", "relais"} | (set() if HEBERGE else {"connexion", "retour", "code", "appareil-supprimer", "soldes"})  # refusé aux autres appareils
+INVITE = {"/api/vivant", "/api/etat", "/api/annee", "/api/flux", "/api/operations", "/api/export"}  # tout le reste est refusé à un invité
 verrou = threading.RLock()
 synchro = threading.Lock()
 bases = {}
@@ -112,7 +114,22 @@ def regler_plan(db, d):
     plan.regler(db, d, lambda db: json.loads(base.lire_reglage(db, "plan", "{}")), lambda db, r: base.ecrire_reglage(db, "plan", json.dumps(r)))
 
 
+def noter(db, d):
+    """Une note libre ; un mot précédé de # sert d'étiquette, retrouvée par la recherche."""
+    note = " ".join(str(d.get("note") or "").split())[:200]
+    if not db.execute("UPDATE operations SET note=? WHERE id=?", (note or None, d["id"])).rowcount:
+        raise banque.Erreur("Opération introuvable.")
+
+
+def rembourser(db, d):
+    """Relie une rentrée à la dépense qu'elle rembourse ; sans dépense, défait le lien."""
+    if d.get("depense") and d["depense"] not in [o["id"] for o in analyse.remboursables(db, d["id"])]:
+        raise banque.Erreur("Cette dépense ne peut pas être reliée à cette rentrée.")
+    db.execute("UPDATE operations SET rembourse=? WHERE id=?", (d.get("depense") or None, d["id"]))
+
+
 LOCALES = {
+    "note": noter, "rembourse": rembourser,
     "plan": regler_plan,
     "classer": classer, "budget": budget, "objectif": objectif, "suivre": suivre, "position": position,
     "objectif-supprimer": lambda db, d: db.execute("DELETE FROM objectifs WHERE id=?", (d["id"],)) and None,
@@ -163,8 +180,11 @@ def action(nom, db, d):
     if nom == "compte":
         if d["type"] not in TYPES:
             raise B.Erreur("Type de compte inconnu.")
+        part = nombre(d.get("part") or 100, 1)
+        if part > 100 or part != int(part):
+            raise B.Erreur("Ta part est un nombre entier entre 1 et 100 %.")
         with verrou:
-            db.execute("UPDATE comptes SET nom=?, type=? WHERE id=?", (d["nom"].strip() or "Compte", d["type"], d["id"]))
+            db.execute("UPDATE comptes SET nom=?, type=?, part=? WHERE id=?", (d["nom"].strip() or "Compte", d["type"], int(part), d["id"]))
             if d.get("solde") not in (None, ""):
                 db.execute("UPDATE comptes SET solde=?, solde_date=? WHERE id=?",
                            (montant(d["solde"], d["type"]), date.today().isoformat(), d["id"]))
@@ -210,7 +230,13 @@ def action(nom, db, d):
             fenetre.enregistrer(db, d["site"], comptes, date.today().isoformat())
         return {}
     if nom == "code":
-        r, code = appareils.reseau(PORT), appareils.nouveau_code()
+        qui = (None, "")
+        if "comptes" in d:  # une invitation : jamais transformée par erreur en accès complet
+            with verrou:
+                qui = partage.choisir(db, d)
+            if not qui:
+                raise B.Erreur("Indique un prénom et choisis au moins un compte.")
+        r, code = appareils.reseau(PORT), appareils.nouveau_code(*qui)
         lien = f"{r['adresse']}/#associer/{code}" if r["etat"] == "pret" else None
         svg = lien and appareils.qr(lien)
         return {"code": code, "lien": lien, "qr": "data:image/svg+xml;base64," + base64.b64encode(svg).decode() if svg else None}
@@ -330,13 +356,18 @@ class Page(BaseHTTPRequestHandler):
             self.repondre(403, {"erreur": "Accès refusé."})
             return True
         activite = time.monotonic()
-        chemin = urlparse(self.path).path
+        self.invite, chemin = None, urlparse(self.path).path
         if not self.local and chemin.startswith("/api/") and chemin != "/api/associer":
             with verrou:
                 ok = appareils.reconnu(bases["reel"], self.jeton)
+                self.invite = appareils.invite(bases["reel"], self.jeton) if ok else None
             if not ok:
                 self.close_connection = True
                 self.repondre(401, {"erreur": "Cet appareil n'est pas associé.", "associer": True})
+                return True
+            if self.invite is not None and chemin not in (INVITE if self.command == "GET" else {"/api/dissocier"}):
+                self.close_connection = True
+                self.repondre(403, {"erreur": "Cet accès partagé est en lecture seule."})
                 return True
         return False
 
@@ -350,10 +381,21 @@ class Page(BaseHTTPRequestHandler):
             corps = (WEB / f).read_bytes()
             marque = '"' + hashlib.sha256(corps).hexdigest()[:20] + '"'
             return self.repondre(304 if self.headers.get("If-None-Match") == marque else 200, corps, genre, ETag=marque, Cache_Control="no-cache")
-        db = bases.get(q.get("mode"))
+        if self.invite is None:
+            return self.lire(u, q, bases.get(q.get("mode")))
+        with verrou:  # quel que soit le mode demandé, un invité ne lit que sa copie
+            db = partage.extrait(bases["reel"], self.invite)
+        try:
+            self.lire(u, q, db)
+        finally:
+            db.close()
+
+    def lire(self, u, q, db):
         try:
             if u.path == "/api/vivant":
                 return self.repondre(200, {"app": "mon-budget"})
+            if u.path == "/api/etat" and self.invite is not None:
+                return self.repondre(200, {**partage.etat(db, q.get("mois")), "local": False, "heberge": HEBERGE})
             if u.path == "/api/etat" and db:
                 with verrou:
                     e = analyse.etat(db, q.get("mois"))
@@ -380,6 +422,9 @@ class Page(BaseHTTPRequestHandler):
                 with verrou:
                     f = analyse.flux(db, periode, q.get("mois"))
                 return self.repondre(200, f)
+            if u.path == "/api/remboursables" and db:
+                with verrou:
+                    return self.repondre(200, analyse.remboursables(db, int(q["id"])))
             if u.path == "/api/operations" and db:
                 with verrou:
                     return self.repondre(200, analyse.chercher(db, q.get("q", "")[:80], q.get("cat", ""), sens=q.get("sens", ""), periode=q.get("periode", "")))
@@ -388,15 +433,17 @@ class Page(BaseHTTPRequestHandler):
                     o = analyse.chercher(db, q.get("q", "")[:80], q.get("cat", ""), 10 ** 6, q.get("sens", ""), q.get("periode", ""))["operations"]
                 f = io.StringIO()
                 w = csv.writer(f, delimiter=";")
-                w.writerow(["Date", "Libellé", "Catégorie", "Compte", "Montant"])
+                w.writerow(["Date", "Libellé", "Catégorie", "Compte", "Montant", "Ta part", "Note"])
+                decimal = lambda c: f"{c / 100:.2f}".replace(".", ",")
                 # Une apostrophe devant =, +, -, @ : un tableur n'exécutera pas un libellé comme une formule.
                 sur = lambda t: "'" + t if t[:1] in "=+-@" else t
-                w.writerows([x["date"], sur(x["libelle"]), x["cat"], sur(x["compte"]), f"{x['montant'] / 100:.2f}".replace(".", ",")] for x in o)
+                w.writerows([x["date"], sur(x["libelle"]), x["cat"], sur(x["compte"]), decimal(x.get("entier", x["montant"])), decimal(x["montant"]), sur(x.get("note", ""))] for x in o)
                 return self.repondre(200, ("\ufeff" + f.getvalue()).encode(), "text/csv", Content_Disposition='attachment; filename="operations.csv"')
             if u.path == "/api/appareils":
                 with verrou:
-                    l = [dict(r) for r in bases["reel"].execute("SELECT rowid AS id, nom, cree, vu FROM appareils ORDER BY cree")]
-                return self.repondre(200, {"appareils": l, "permanent": PERMANENT, **appareils.reseau(PORT)} if self.local or HEBERGE else {"distant": True})
+                    l = partage.lister(bases["reel"])
+                    noms = analyse.noms_courts(analyse.lire_comptes(bases["reel"]))
+                return self.repondre(200, {"appareils": l, "comptes": list(noms.items()), "permanent": PERMANENT, **appareils.reseau(PORT)} if self.local or HEBERGE else {"distant": True})
             if u.path == "/api/titres" and db:
                 return self.repondre(200, mes_titres(db))
             if u.path in MARCHE:

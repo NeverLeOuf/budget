@@ -11,6 +11,7 @@ function detailAlerte(a) {
     double: () => `${a.nom} : ${euros(a.montant)} prélevés deux fois autour du ${jour(a.date)}. Normal si tu as payé deux fois.`,
     inhabituel: () => `${a.nom} : ${euros(a.montant)} le ${jour(a.date)}.`,
     ancien: () => `Il date du ${jour(a.date)}. À refaire dans Comptes.`,
+    panne: () => `Dernière lecture réussie le ${jour(a.date)}. Synchronise ou reconnecte la banque : d’ici là, tes chiffres sont incomplets.`,
     session: () => `À refaire avant le ${jour(a.date)} dans Comptes.`}[a.type]();
 }
 // Prêts : ce qu'il reste à rembourser, avec le détail donné par la banque.
@@ -21,7 +22,7 @@ function prets() {
     return el('div', {style: 'margin-bottom:14px'}, el('.outils.entre', {style: 'margin:0 0 6px'}, el('strong', {}, c.titre), el('span.m', {}, euros(r, 0) + ' restants')),
       fait !== null && [el('.rail', {}, el('i', {style: `width:${100 * fait}%;background:var(--s3)`})), el('p.doux', {style: 'margin-top:6px'}, `${pct(fait, 0, false)} remboursé sur ${euros(d.initial, 0)}`)],
       el('dl.detail', {}, [d.mensualite && ['Prochaine échéance' + (d.prochaine ? ', ' + court(d.prochaine) : ''), euros(d.mensualite)], d.taux !== undefined && ['Taux', nf(d.taux, {maximumFractionDigits: 2}) + ' %'], d.fin && ['Fin du prêt', jour(d.fin, {month: 'long', year: 'numeric'})]].filter(Boolean).map(([a, b]) => el('div', {}, el('dt', {}, a), el('dd', {}, b))))); }),
-    el('a.vers', {href: '#outils/pret'}, 'Rembourser plus vite ou placer ?'));
+    !E.invite && el('a.vers', {href: '#outils/pret'}, 'Rembourser plus vite ou placer ?'));
 }
 // Prochaines étapes : chaque conseil dit d'où vient son chiffre.
 const CONSEILS = {
@@ -64,7 +65,7 @@ const ecartHabitude = (v, h, court) => { const d = v - h; return Math.abs(d) < M
 
 // ---------- Accueil ----------
 function aFaire() {
-  const l = [...E.alertes.filter(a => a.niveau !== 'info').map(a => [a.titre, detailAlerte(a), a.type === 'session' ? '#comptes/connexions' : a.type === 'hausse' ? '#budget/reguliers' : '#budget', 'Voir', a.niveau === 'grave']),
+  const l = [...E.alertes.filter(a => a.niveau !== 'info').map(a => [a.titre, detailAlerte(a), ['session', 'panne'].includes(a.type) ? '#comptes/connexions' : a.type === 'hausse' ? '#budget/reguliers' : '#budget', 'Voir', a.niveau === 'grave']),
     ...E.conseils.filter(c => !E.plan || !['matelas', 'dort'].includes(c.type)).map(c => { const [t, d, a, h] = CONSEILS[c.type](c); return [t, d, h, a]; }), ...E.alertes.filter(a => a.niveau === 'info').map(a => [a.titre, detailAlerte(a), a.type === 'ancien' ? '#comptes' : '#operations', 'Voir'])];
   const li = ([t, d, h, a, grave]) => el('li', {}, el('strong', {className: grave ? 'moins' : ''}, t), el('p', {}, d), el('a.vers', {href: h}, a)), ul = el('ul.conseils', {}, l.slice(0, 2).map(li)), reste = l.slice(2);
   return l.length ? carte('À regarder', ul, reste.length ? el('button.lien', {type: 'button', onclick: ev => { ul.append(...reste.map(li)); ev.currentTarget.remove(); }}, `Voir ${reste.length} de plus`) : null) : null;
@@ -82,7 +83,7 @@ PAGES.accueil = () => {
   const fin = v.reste - v.rythme * v.jours, etat = fin < 0 ? ['mauvais', '!', 'À ce rythme, ça ne passe pas'] : v.rythme > .8 * v.par_jour ? ['moyen', '~', 'Ça passe, mais juste'] : ['bon', '✓', 'Tu es large'];
   // La carte principale répond à une seule question : combien je peux dépenser ? Le calcul se déplie.
   const reste = v.possible ? carte(null, el('.entete', {}, el('h2.sur', {}, 'Reste à vivre'), el('span', {className: 'verdict ' + etat[0]}, el('i', {'aria-hidden': 'true'}, etat[1]), etat[2])), el('.heros', {}, el('div', {}, el('.geant', {className: 'geant' + (v.reste < 0 ? ' moins' : '')}, euros(v.reste, 0)),
-    el('p.sous', {}, `jusqu’au ${jour(v.horizon)}${v.rentree ? ', prochaine rentrée' : ''}`)), el('div', {}, el('.moyen', {}, euros(Math.max(0, v.par_jour), 0)), el('p.sous', {}, `par jour, contre ${euros(v.rythme, 0)} d’habitude`)), el('a.sec.offrir', {href: '#outils/achat'}, 'Puis-je me l’offrir ?')),
+    el('p.sous', {}, `jusqu’au ${jour(v.horizon)}${v.rentree ? ', prochaine rentrée' : ''}`)), el('div', {}, el('.moyen', {}, euros(Math.max(0, v.par_jour), 0)), el('p.sous', {}, `par jour, contre ${euros(v.rythme, 0)} d’habitude`)), !E.invite && el('a.sec.offrir', {href: '#outils/achat'}, 'Puis-je me l’offrir ?')),
     v.reste < 0 ? el('p', {}, 'Les paiements prévus dépassent ce que tu as.') : null,
     E.courbe && courbes({nom: 'Solde des comptes courants', zero: true, hauteur: 190, format: x => euros(x, 0), series: [{nom: 'Solde de tes comptes courants', couleur: 'var(--s1)', pts: E.courbe.passe.map(x => [temps(x[0]), x[1]])}, {nom: `Estimation : ${euros(fin, 0)} le ${jour(v.horizon)}`, couleur: 'var(--s2)', tirets: true, pts: E.courbe.futur.map(x => [temps(x[0]), x[1]])}]}),
     el('details.calcul', {}, el('summary', {}, 'Comment c’est calculé'), el('dl.detail', {}, [['Sur tes comptes courants', euros(v.solde, 0)], ...v.a_venir.map(r => [`${r.nom}, vers le ${jour(r.prochain)}`, '− ' + euros(-r.montant, 0)]), ['Reste à vivre', euros(v.reste, 0)]].map(([a, b]) => el('div', {}, el('dt', {}, a), el('dd', {}, b)))), el('p.doux', {}, 'La courbe suit tes semaines habituelles, sans gros achat ni rentrée imprévue. ', el('a', {href: '#budget/reguliers'}, 'À venir'), ' compte aussi ceux-là, en moyenne sur 6 mois : les deux estimations peuvent donc différer un peu.'))) : carte('Il manque ton solde', el('p', {}, 'Indique-le dans Comptes pour calculer ton reste à vivre.'));
@@ -100,6 +101,7 @@ PAGES.accueil = () => {
     objectifs: ['Objectifs', 1, false, () => carte(null, el('.entete', {}, el('h2', {}, 'Objectifs'), el('a.vers', {href: '#budget/objectifs'}, 'Gérer')), E.objectifs.length ? E.objectifs.map(o => el('div', {style: 'margin-bottom:14px'}, el('.outils.entre', {style: 'margin:0 0 4px'}, el('strong', {}, o.nom), el('span.doux', {}, `${euros(o.deja, 0)} sur ${euros(o.cible, 0)}`)), el('.rail', {}, el('i', {style: `width:${Math.min(100, 100 * o.deja / o.cible)}%;background:var(--s3)`})))) : el('p.doux', {}, 'Aucun objectif pour l’instant.'))],
     marches: ['Marchés', 2, false, () => el('div', {}, el('.entete', {}, el('h2', {}, 'Marchés'), el('a.vers', {href: '#bourse'}, 'Bourse')), bandeauMarches())],
     actus: ['Actus pour toi', 0, false, () => carte(null, el('.entete', {}, el('h2', {}, 'Actus pour toi'), el('a.vers', {href: '#actus'}, 'Toutes')), mesSujets().length ? plusTard(lire(urlSujets(mesSujets())), l => articles(l.slice(0, 4)), 220) : el('p.doux', {}, 'Choisis tes sujets dans Actus.'))]};
+  if (E.invite) for (const k of ['plan', 'conseils', 'limites', 'evolution', 'objectifs', 'marches', 'actus']) delete BLOCS[k]; // rien à y montrer
   const defaut = Object.keys(BLOCS).filter(k => BLOCS[k][2]), choisis = new Set((garde('accueil') || defaut).filter(k => BLOCS[k]));
   const corps = el('div'), voir = () => { const col = n => Object.keys(BLOCS).filter(k => choisis.has(k) && BLOCS[k][1] === n).map(k => BLOCS[k][3]()).filter(Boolean), droite = col(1);
     corps.replaceChildren(...col(2), el(droite.length ? '.principal' : 'div', {}, el('div', {}, reste, ...col(0)), droite.length ? el('div', {}, ...droite) : '')); };
@@ -140,7 +142,7 @@ const ongletsDe = (base, l, vue) => el('nav.sous-onglets', {}, l.map(([k, t]) =>
 let triReguliers = 'date', vueBilan = 'mois';
 PAGES.budget = arg => {
   if (!E.comptes.length) return vide();
-  const vue = ['reguliers', 'objectifs', 'bilan'].includes(arg) ? arg : '', nav = ongletsDe('budget', [['', 'Ce mois-ci'], ['reguliers', 'À venir'], ['objectifs', 'Objectifs'], ['bilan', 'Bilan']], vue);
+  const vue = ['reguliers', !E.invite && 'objectifs', 'bilan'].includes(arg) ? arg : '', nav = ongletsDe('budget', [['', 'Ce mois-ci'], ['reguliers', 'À venir'], ['objectifs', 'Objectifs'], ['bilan', 'Bilan']].filter(x => !E.invite || x[0] !== 'objectifs'), vue);
   if (vue === 'objectifs') return [tete('Budget'), nav, el('.etroit', {}, objectifs())];
   if (vue === 'bilan') { const m = el('span', {hidden: vueBilan !== 'mois'}, choixMois()), z = el('div'), voir = () => { m.hidden = vueBilan !== 'mois'; z.replaceChildren(...[vueBilan === 'mois' ? bilanMois() : bilanAnnee()].flat().filter(Boolean)); }; voir();
     return [tete('Budget', m, segments([['mois', 'Mois'], ['annee', 'Année']], vueBilan, k => { vueBilan = k; voir(); }, 'Bilan')), nav, z]; }
@@ -149,11 +151,11 @@ PAGES.budget = arg => {
     const lignes = l => [...l].sort((a, b) => triReguliers === 'date' ? a.prochain.localeCompare(b.prochain) : Math.abs(b.montant) - Math.abs(a.montant)).map(r => rang(r.cat, r.nom, `vers le ${jour(r.prochain)} · ${euros(Math.abs(r.montant) * 12, 0)} par an`, euros(Math.abs(r.montant)), () => versOps('', r.nom)));
     const voir = () => zone.replaceChildren(...(sorties.length ? lignes(sorties) : [el('p.doux', {}, 'Il faut 3 mois d’opérations pour les repérer.')])); voir();
     return [tete('Budget'), nav, troisMois(), el('.principal', {}, el('div', {}, carte(null, el('.entete', {}, el('h2', {}, 'Ce qui part tout seul'), segments([['date', 'Par date'], ['montant', 'Par montant']], triReguliers, k => { triReguliers = k; voir(); }, 'Ordre')), zone)),
-      el('div', {}, carte(null, el('h2.sur', {}, 'Total par mois'), el('.geant', {}, euros(mensuel, 0)), el('p.sous', {}, `soit ${euros(mensuel * 12, 0)} par an`)), fraisBanque(), arreter(sorties), rentrees.length ? carte('Ce qui arrive tout seul', lignes(rentrees)) : null))];
+      el('div', {}, carte(null, el('h2.sur', {}, 'Total par mois'), el('.geant', {}, euros(mensuel, 0)), el('p.sous', {}, `soit ${euros(mensuel * 12, 0)} par an`)), fraisBanque(), !E.invite && arreter(sorties), rentrees.length ? carte('Ce qui arrive tout seul', lignes(rentrees)) : null))];
   }
   const zone = el('div'), lister = ouvert => { const limites = Object.keys(E.budgets), autres = E.depenses.filter(c => !E.budgets[c.nom]).concat(ouvert && !E.budgets[ouvert] && !E.depenses.some(c => c.nom === ouvert) ? [{nom: ouvert, total: 0}] : []), sans = E.categories.filter(c => !['Revenus', 'Virement interne', 'Épargne', 'Autres'].includes(c) && !E.budgets[c] && !E.depenses.some(x => x.nom === c)), max = Math.max(1, ...autres.map(c => c.total));
     zone.replaceChildren(...[limites.length ? carte(null, el('.entete', {}, el('h2', {}, 'Tes limites'), el('span.doux', {}, 'barre pleine = limite atteinte')), limites.map(n => ligneBudget(n, ouvert === n, lister))) : null,
-      carte(null, el('.entete', {}, el('h2', {}, limites.length ? 'Le reste de tes dépenses' : 'Tes dépenses'), legendeFamilles()), E.en_cours && autres.length ? el('p.doux', {}, 'Clique sur une catégorie pour lui fixer une limite.') : null, autres.length ? autres.map(c => ligneBudget(c.nom, ouvert === c.nom, lister, max)) : el('p.doux', {}, 'Aucune autre dépense ce mois-ci.'), E.en_cours && sans.length ? el('select.autre-cat', {ariaLabel: 'Fixer une limite sur une autre catégorie', onchange: ev => lister(ev.target.value)}, el('option', {value: ''}, '+ Limite sur une autre catégorie'), sans.map(c => el('option', {}, c))) : null)].filter(Boolean)); };
+      carte(null, el('.entete', {}, el('h2', {}, limites.length ? 'Le reste de tes dépenses' : 'Tes dépenses'), legendeFamilles()), E.en_cours && !E.invite && autres.length ? el('p.doux', {}, 'Clique sur une catégorie pour lui fixer une limite.') : null, autres.length ? autres.map(c => ligneBudget(c.nom, ouvert === c.nom, lister, max)) : el('p.doux', {}, 'Aucune autre dépense ce mois-ci.'), E.en_cours && !E.invite && sans.length ? el('select.autre-cat', {ariaLabel: 'Fixer une limite sur une autre catégorie', onchange: ev => lister(ev.target.value)}, el('option', {value: ''}, '+ Limite sur une autre catégorie'), sans.map(c => el('option', {}, c))) : null)].filter(Boolean)); };
   lister();
   return [tete('Budget', choixMois()), nav,
     el('.tuiles', {}, tuile('Dépensé', euros(E.total, 0), '', E.habitude ? [ecartPuce(E.total, E.habitude), ' sur l’habitude'] : ''), tuile('Revenus', euros(E.revenus, 0)), tuile('Solde du mois', euros(E.revenus - E.total, 0), E.revenus < E.total ? 'moins' : 'plus', 'revenus moins dépenses')),
@@ -174,7 +176,7 @@ function reglage(cat, total, moyenne, apres, repereNom = 'ta moyenne par mois') 
 // Une catégorie du mois. Avec une limite, la barre se remplit jusqu'à elle ; sinon elle compare les catégories entre elles.
 function ligneBudget(n, ouvert, relister, max) {
   const b = E.budgets[n], d = E.depenses.find(c => c.nom === n), v = d?.total || 0, trop = b && v > b, plus = el('.deplie', {hidden: !ouvert});
-  const remplir = () => plus.replaceChildren(...[E.en_cours ? reglage(n, v, d?.habitude || 0, () => relister(n), 'ce que tu as d’habitude dépensé à cette date') : null, el('button.vers', {onclick: () => versOps(n, '', E.mois)}, 'Voir les opérations')].filter(Boolean));
+  const remplir = () => plus.replaceChildren(...[E.en_cours && !E.invite ? reglage(n, v, d?.habitude || 0, () => relister(n), 'ce que tu as d’habitude dépensé à cette date') : null, el('button.vers', {onclick: () => versOps(n, '', E.mois)}, 'Voir les opérations')].filter(Boolean));
   if (ouvert) remplir();
   return el('div', {}, el('button.barre', {'aria-expanded': !!ouvert, title: 'Limite et opérations', onclick: ev => { plus.hidden = !plus.hidden; ev.currentTarget.setAttribute('aria-expanded', !plus.hidden); if (!plus.hidden) remplir(); }}, icone(n),
     el('span.nom', {}, n, b ? el('small', {className: trop ? 'moins' : ''}, trop ? `dépassé de ${euros(v - b, 0)}` : `il reste ${euros(b - v, 0)}`) : el('small', {}, pct(v / Math.max(1, E.total), 0, false))), el('span.m', {}, !b && d && d.habitude !== null && Math.abs(v - d.habitude) >= Math.max(500, d.habitude * .05) ? ecartPuce(v, d.habitude) : null, el('span.val-m', {}, euros(v, 0)), b ? el('small', {}, 'sur ' + euros(b, 0)) : null),
@@ -220,6 +222,21 @@ PAGES.trier = () => {
             suggestions = await envoyer('ranger', {noms}); dessiner(); if (!Object.keys(suggestions).length) dire('Claude n’a reconnu aucun de ces libellés.'); }, 'Claude réfléchit…')}, 'Demander à Claude')))) ];
 };
 
+// Une note : chaque #étiquette ouvre toutes les opérations qui la portent, avec leur total.
+const note = t => el('small.note', {}, t.split(/(#[\p{L}\d_-]+)/u).map(x => /^#./.test(x) ? el('button.tag', {type: 'button', onclick: () => versOps('', x)}, x) : x));
+// Le détail d'une opération, créé au premier clic : libellé de la banque, note, remboursement.
+function detailOp(o, apres) {
+  const suivre = el('button.vers', {type: 'button', onclick: () => versOps('', o.nom)}, 'Suivre ce marchand');
+  if (E.invite) return [el('small', {}, o.libelle), suivre];
+  const relier = (depense, texte) => async () => { try { await envoyer('rembourse', {id: o.id, depense}); await apres(); dire(texte); } catch (e) { dire(panne(e)); } };
+  const zone = el('div'), proposer = agir(async () => { const l = await lireNeuf(`/api/remboursables?mode=${mode}&id=${o.id}`);
+    zone.replaceChildren(l.length ? el('label', {}, 'Dépense remboursée', el('select', {onchange: ev => relier(+ev.target.value, 'Remboursement relié : la dépense ne compte plus que pour son reste.')()}, el('option', {value: ''}, 'Choisir…'), l.map(d => el('option', {value: d.id}, `${court(d.date)} · ${d.nom} · ${euros(-d.montant)}`)))) : el('p.doux', {}, 'Aucune dépense dans les six mois qui précèdent.')); }, 'Recherche…');
+  if (o.rembourse) zone.append(el('button.lien', {type: 'button', onclick: relier(null, 'Lien retiré.')}, `Ne plus relier à ${o.rembourse}`));
+  else if (o.montant > 0 && !['Virement interne', 'Épargne'].includes(o.cat)) zone.append(el('button.sec', {type: 'button', onclick: proposer}, 'C’est un remboursement'));
+  return [el('small', {}, o.libelle), el('form.outils', {onsubmit: agir(async ev => { await envoyer('note', {id: o.id, note: ev.target.elements.note.value}); await apres(); dire('Note enregistrée.'); })},
+    champ('note', {value: o.note || '', maxLength: 200, placeholder: 'ex. #vacances, cadeau de Léa'}, 'Note, avec des #étiquettes si tu veux'), el('button.sec', {}, 'Enregistrer')), zone, suivre];
+}
+
 // ---------- Opérations : tout l'historique, groupé par jour ----------
 let rechercheOp = '', sensOp = '';
 PAGES.operations = arg => {
@@ -231,9 +248,10 @@ PAGES.operations = arg => {
   // Le menu des catégories n'est créé qu'au clic : la liste reste légère même très longue.
   const changer = (o, b) => { const m = el('select', {ariaLabel: 'Catégorie de ' + o.nom, onblur: () => m.isConnected && m.replaceWith(b), onchange: async () => { const c = m.value; try { await envoyer('categorie', {id: o.id, categorie: c}); o.cat = c; m.closest('.op').replaceWith(rangee(o)); await charger(true); dire('Opération classée.', `Toujours pour « ${o.nom} »`, () => classer(o.cle, c, o.nom).catch(e => dire(panne(e)))); } catch (e) { dire(panne(e)); } }}, rubriques(o.cat));
     b.replaceWith(m); m.focus(); try { m.showPicker(); } catch (e) { /* déjà ouvert ou non géré */ } };
-  const rangee = o => { const brut = el('.brut', {hidden: true}, el('small', {}, o.libelle), el('button.vers', {type: 'button', onclick: () => versOps('', o.nom)}, 'Suivre ce marchand'));
-    return el('div', {className: 'op' + (interne(o) ? ' pale-op' : '')}, el('button.cocher', {type: 'button', 'aria-pressed': coches.has(o.id), ariaLabel: `Cocher ${o.nom}, ${euros(o.montant)}`, title: 'Cocher pour additionner (Maj+clic : toute une série)', onclick: ev => cocher(o, ev)}, icone(o.cat)), el('.quoi', {}, el('button.nom', {type: 'button', title: 'Voir le détail', onclick: () => { brut.hidden = !brut.hidden; }}, o.nom), el('small', {}, o.compte), brut),
-      el('button.etiquette', {type: 'button', title: 'Changer la catégorie', onclick: ev => changer(o, ev.currentTarget)}, o.cat), el('span', {className: 'm' + (o.montant > 0 ? ' plus' : '')}, plusMoins(o.montant))); };
+  const rangee = o => { const brut = el('.brut', {hidden: true}); let pret = false;
+    const deplier = () => { if (!pret) { brut.append(...detailOp(o, () => charger(true).then(voir)).filter(Boolean)); pret = true; } brut.hidden = !brut.hidden; };
+    return el('div', {className: 'op' + (interne(o) ? ' pale-op' : '')}, el('button.cocher', {type: 'button', 'aria-pressed': coches.has(o.id), ariaLabel: `Cocher ${o.nom}, ${euros(o.montant)}`, title: 'Cocher pour additionner (Maj+clic : toute une série)', onclick: ev => cocher(o, ev)}, icone(o.cat)), el('.quoi', {}, el('button.nom', {type: 'button', title: 'Voir le détail', onclick: deplier}, o.nom), el('small', {}, [o.compte, o.entier !== undefined && `ta part de ${euros(Math.abs(o.entier))}`, o.rembourse && 'rembourse ' + o.rembourse, o.recu && `remboursé de ${euros(o.recu)}`].filter(Boolean).join(' · ')), o.note && note(o.note), brut),
+      el('button.etiquette', {type: 'button', disabled: !!(E.invite || o.rembourse), title: o.rembourse ? 'Suit la catégorie de la dépense remboursée' : E.invite ? 'Catégorie' : 'Changer la catégorie', onclick: ev => changer(o, ev.currentTarget)}, o.cat), el('span', {className: 'm' + (o.montant > 0 ? ' plus' : '')}, plusMoins(o.montant))); };
   // Opérations cochées : leur total s'affiche en bas, et on peut les classer d'un coup.
   const coches = new Map(), panier = el('.panier', {hidden: true, role: 'status'}); let dernierCoche = null;
   const cocher = (o, ev) => { const oui = !coches.has(o.id), l = R.operations, i = l.indexOf(o), k = ev.shiftKey && dernierCoche ? l.indexOf(dernierCoche) : -1;
@@ -242,8 +260,8 @@ PAGES.operations = arg => {
   const marquer = () => { const rangs = liste.querySelectorAll('.cocher'); rangs.forEach((b, i) => b.setAttribute('aria-pressed', coches.has(R.operations[i].id)));
     panier.hidden = !coches.size; if (!coches.size) return;
     const l = [...coches.values()], net = l.reduce((a, x) => a + x.montant, 0);
-    panier.replaceChildren(el('div', {}, el('b', {}, plusMoins(net)), el('small', {}, `${l.length} opération${l.length > 1 ? 's' : ''}`, l.length > 1 && el('span', {}, ` · ${euros(Math.abs(net) / l.length, 0)} en moyenne`))),
-      el('select', {ariaLabel: 'Classer les opérations cochées', onchange: ev => ranger(l, () => ev.target.value)}, el('option', {value: ''}, 'Classer dans…'), rubriques()), el('button', {type: 'button', ariaLabel: 'Tout décocher', title: 'Tout décocher', onclick: () => { coches.clear(); marquer(); }}, '✕')); };
+    panier.replaceChildren(...[el('div', {}, el('b', {}, plusMoins(net)), el('small', {}, `${l.length} opération${l.length > 1 ? 's' : ''}`, l.length > 1 && el('span', {}, ` · ${euros(Math.abs(net) / l.length, 0)} en moyenne`))),
+      !E.invite && el('select', {ariaLabel: 'Classer les opérations cochées', onchange: ev => ranger(l, () => ev.target.value)}, el('option', {value: ''}, 'Classer dans…'), rubriques()), el('button', {type: 'button', ariaLabel: 'Tout décocher', title: 'Tout décocher', onclick: () => { coches.clear(); marquer(); }}, '✕')].filter(Boolean)); };
   const ranger = async (l, choix) => { const c = choix(l[0]), avant = new Map(l.map(x => [x.id, x.cat])); if (!c) return;
     const tout = async f => { try { for (const x of l) await envoyer('categorie', {id: x.id, categorie: f(x)}); } finally { await charger(true); if (liste.isConnected) voir(); } };
     try { await tout(() => c); coches.clear(); marquer(); dire(`${l.length} opération${l.length > 1 ? 's' : ''} : ${c}`, 'Annuler', () => tout(x => avant.get(x.id)).catch(e => dire(panne(e)))); } catch (e) { dire(panne(e)); } };
@@ -263,7 +281,7 @@ PAGES.operations = arg => {
     const epingle = epingles().some(x => x === cle), actuel = m.at(-1)[1];
     zoneSuivi.replaceChildren(carte(null, el('.entete', {}, el('h2', {}, nom), el('button.sec', {type: 'button', 'aria-pressed': epingle, onclick: () => { localStorage.epingles = JSON.stringify(epingle ? epingles().filter(x => x !== cle) : [...epingles(), cle].slice(-8)); barreEpingles(); suivi(); }}, epingle ? '★ Épinglé' : '☆ Épingler')),
       el('.suivi', {}, el('div', {}, el('span.geant', {}, euros(net * signe, 0)), el('p', {}, nomPeriode()), el('p.doux', {}, `En moyenne ${euros(moy, 0)} par mois complet. Ce mois-ci : ${euros(actuel, 0)}.`),
-          seul ? el('div', {}, el('h3', {}, 'Ta limite ce mois-ci'), reglage(l[0], Math.max(0, actuel), Math.max(0, Math.round(moy)))) : null),
+          seul && !E.invite ? el('div', {}, el('h3', {}, 'Ta limite ce mois-ci'), reglage(l[0], Math.max(0, actuel), Math.max(0, Math.round(moy)))) : null),
         el('div', {}, barres(m, ['Par mois, clique pour filtrer'], [l.length === 1 ? couleurDe(l[0]) : 'var(--s1)'], x => euros(x, 0), k => { quand = quand === k ? '' : k; majPeriode(); changerFiltre(); }, 230, quand.length > 2 ? quand : ''))))); };
   const epingles = () => { try { return JSON.parse(localStorage.epingles || '[]'); } catch (e) { return []; } }, zoneEpingles = el('div');
   const barreEpingles = () => zoneEpingles.replaceChildren(...(epingles().length ? [el('.puces-f', {}, el('span.doux', {}, 'Mes suivis'), epingles().map(x => { const [l, q] = JSON.parse(x); return el('button.puce-f', {type: 'button', onclick: () => versOps(l.join('|'), q, E.aujourdhui.slice(0, 7))}, '★ ', [...l, q && `« ${q} »`].filter(Boolean).join(' + ')); }))] : []));
