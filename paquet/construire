@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Fabrique Mon_Budget-x86_64.AppImage : paquet/construire [version] [dossier de sortie]
+# Demande curl et squashfs-tools. L'AppImage utilise le Python du système.
+set -euo pipefail
+sortie=$(realpath "${2:-.}")
+cd "$(dirname "$(readlink -f "$0")")/.."
+version=${1:-$(sed -nE 's/^## ([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' NOUVEAUTES.md | sed -n 1p)}
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+# Le lanceur officiel d'AppImage, vérifié par son empreinte.
+curl -fsSL --retry 3 -o "$tmp/lanceur" https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $tmp/lanceur" | sha256sum -c --quiet
+
+d="$tmp/image"
+mkdir -p "$d/app"
+cp -r ./*.py lancer web NOUVEAUTES.md "$d/app/"
+rm "$d/app/tests.py"
+sed 's|%h/Projets/budget|%h/.local/share/mon-budget-app|' mon-budget.service > "$d/app/mon-budget.service"
+install -m 755 paquet/AppRun "$d/AppRun"
+{ cat paquet/mon-budget.desktop; echo "X-AppImage-Version=$version"; } > "$d/mon-budget.desktop"
+cp web/icone-512.png "$d/mon-budget.png"
+ln -s mon-budget.png "$d/.DirIcon"
+
+mksquashfs "$d" "$tmp/contenu" -root-owned -noappend -comp zstd -quiet -no-progress
+cat "$tmp/lanceur" "$tmp/contenu" > "$sortie/Mon_Budget-x86_64.AppImage"
+chmod +x "$sortie/Mon_Budget-x86_64.AppImage"
+echo "$sortie/Mon_Budget-x86_64.AppImage ($version)"

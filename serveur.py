@@ -443,7 +443,7 @@ class Page(BaseHTTPRequestHandler):
                 with verrou:
                     l = partage.lister(bases["reel"])
                     noms = analyse.noms_courts(analyse.lire_comptes(bases["reel"]))
-                return self.repondre(200, {"appareils": l, "comptes": list(noms.items()), "permanent": PERMANENT, **appareils.reseau(PORT)} if self.local or HEBERGE else {"distant": True})
+                return self.repondre(200, {"appareils": l, "comptes": list(noms.items()), "permanent": PERMANENT, "service": str(WEB.parent / "mon-budget.service"), **appareils.reseau(PORT)} if self.local or HEBERGE else {"distant": True})
             if u.path == "/api/titres" and db:
                 return self.repondre(200, mes_titres(db))
             if u.path in MARCHE:

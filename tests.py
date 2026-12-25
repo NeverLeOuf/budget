@@ -1,5 +1,5 @@
 """python3 tests.py : vérifie les calculs, l'import, la synchro simulée et la sécurité."""
-import json, os, subprocess, tempfile, threading, time, unittest, urllib.error, urllib.request
+import json, os, shutil, subprocess, tempfile, threading, time, unittest, urllib.error, urllib.request
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -468,6 +468,53 @@ class Tests(unittest.TestCase):
                 self.assertIn("Adresse attendue", str(x.exception))
         finally:
             serveur.HEBERGE, serveur.SUR_PC = avant; s.shutdown()
+
+    def test_appimage(self):
+        """Première ouverture, puis mise à jour alors qu'un serveur tourne encore depuis une autre installation."""
+        ici = Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            image, app, ancien, outils = t / "image", t / ".local/share/mon-budget-app", t / "ancien", t / "bin"
+            for d in (image / "app", ancien):
+                shutil.copytree(ici / "web", d / "web")
+                for f in (*ici.glob("*.py"), ici / "lancer", ici / "mon-budget.service"):
+                    shutil.copy(f, d)
+            outils.mkdir()
+            for nom, corps in {"xdg-open": 'echo "$1" >> "$HOME/ouvert"', "systemctl": "exit 1", "notify-send": ""}.items():
+                (outils / nom).write_text("#!/bin/sh\n" + corps + "\n")
+                (outils / nom).chmod(0o755)
+            env = {**os.environ, "HOME": str(t), "APPDIR": str(image), "BUDGET_PORT": "8797", "PATH": f"{outils}:{os.environ['PATH']}"}
+            env.pop("BUDGET_DONNEES", None)
+            def dossiers():
+                """Dossiers d'où tournent les serveurs de ce test."""
+                r = {}
+                for p in Path("/proc").glob("[0-9]*"):
+                    try:
+                        if (p / "cmdline").read_bytes().split(b"\0")[1:2] == [b"serveur.py"] and str(t) in os.readlink(p / "cwd"):
+                            r[int(p.name)] = Path(os.readlink(p / "cwd"))
+                    except OSError:
+                        pass
+                return r
+            try:
+                subprocess.run([ancien / "lancer"], env=env, check=True, timeout=20)
+                self.assertEqual(list(dossiers().values()), [ancien])
+                subprocess.run([ici / "paquet/AppRun"], env=env, check=True, timeout=20)
+                self.assertEqual(list(dossiers().values()), [app])
+                (image / "app/web/ajout.txt").write_text("neuf")
+                (image / "app/partage.py").write_text((ici / "partage.py").read_text() + "# version suivante\n")
+                (app / "retire.py").write_text("")
+                avant = set(dossiers())
+                time.sleep(1.1)
+                subprocess.run([ici / "paquet/AppRun"], env=env, check=True, timeout=20)
+                self.assertEqual(list(dossiers().values()), [app])
+                self.assertFalse(avant & set(dossiers()))
+                self.assertTrue((app / "web/ajout.txt").exists())
+                self.assertFalse((app / "retire.py").exists())
+                self.assertEqual((t / "ouvert").read_text().split(), ["http://127.0.0.1:8797"] * 3)
+                self.assertTrue((t / ".local/share/mon-budget/budget.db").exists())
+            finally:
+                for p in dossiers():
+                    os.kill(p, 15)
 
     def test_sujets_presse(self):
         import bourse, banque, time

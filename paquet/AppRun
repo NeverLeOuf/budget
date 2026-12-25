@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Point d'entrée de l'AppImage : copie l'app dans un dossier stable, puis lance cette copie.
+# Une AppImage change de nom à chaque version et disparaît une fois lancée, alors que le serveur et le service continuent.
+# Tout est dans une fonction : bash l'a lue en entier avant que l'image ne soit démontée.
+principal() {
+  set -e
+  local source="$APPDIR/app" app="$HOME/.local/share/mon-budget-app" f n
+  mkdir -p "$app/web"
+  # Seuls les fichiers changés sont copiés, avec l'heure du jour : c'est ce qui fait redémarrer un serveur déjà ouvert.
+  while IFS= read -r f; do
+    cmp -s "$source/$f" "$app/$f" && continue
+    cp "$source/$f" "$app/.nouveau"
+    mv "$app/.nouveau" "$app/$f"
+  done < <(cd "$source" && find . -type f)
+  for f in "$app"/*.py "$app"/web/*; do
+    [ -e "$source/${f#"$app"/}" ] || rm -f "$f"  # retiré par la nouvelle version
+  done
+  # Le lancement en continu activé depuis une autre installation passe sur celle-ci.
+  if systemctl --user is-enabled -q mon-budget 2>/dev/null \
+    && [ "$(systemctl --user show -P WorkingDirectory mon-budget)" != "$app" ]; then
+    systemctl --user enable -q --force "$app/mon-budget.service" || true
+  fi
+  # Referme les canaux hérités de l'AppImage : sans cela, elle resterait montée tant que le serveur tourne.
+  for f in /proc/$$/fd/*; do
+    n=${f##*/}
+    if [ "$n" -gt 2 ]; then eval "exec $n>&-"; fi
+  done
+  unset APPDIR APPIMAGE ARGV0 OWD
+  cd "$app"
+  exec ./lancer
+}
+principal

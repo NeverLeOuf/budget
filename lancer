@@ -3,10 +3,12 @@
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 url="http://127.0.0.1:${BUDGET_PORT:-8765}"
 vivant() { curl -fs --max-time 2 "$url/api/vivant" 2>/dev/null | grep -q mon-budget; }
-# Après une mise à jour du code, remplace le serveur resté ouvert avec l'ancienne version.
+# Remplace le serveur resté ouvert avec l'ancienne version du code, ou lancé depuis une autre installation.
 if vivant; then
   pid=$(ss -ltnpH "sport = :${BUDGET_PORT:-8765}" | grep -oP 'pid=\K\d+' | head -1)
-  if [ -n "$pid" ] && [ "$(readlink "/proc/$pid/cwd")" = "$PWD" ]; then
+  if [ -n "$pid" ] && [ "$(readlink "/proc/$pid/cwd")" != "$PWD" ]; then
+    kill "$pid"; sleep 0.5
+  elif [ -n "$pid" ]; then
     debut=$(( $(date +%s) - $(ps -o etimes= -p "$pid") ))
     for f in *.py; do
       if [ "$(stat -c %Y "$f")" -gt "$debut" ]; then kill "$pid"; sleep 0.5; break; fi
