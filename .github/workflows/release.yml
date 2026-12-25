@@ -1,0 +1,24 @@
+# Publie en release la version en haut de NOUVEAUTES.md, si elle ne l'est pas encore.
+name: Release
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+concurrency: release
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/contents/NOUVEAUTES.md?ref=$GITHUB_SHA" -H "Accept: application/vnd.github.raw" > nouveautes.md
+          version=$(sed -nE 's/^## ([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' nouveautes.md | sed -n 1p)
+          [ -n "$version" ] || { echo "Aucune version en haut de NOUVEAUTES.md."; exit 1; }
+          publiees=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name')
+          if grep -qxF "v$version" <<< "$publiees"; then echo "v$version est déjà publiée."; exit 0; fi
+          awk '/^## /{n++; next} n==1' nouveautes.md > texte.md
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Mon Budget $version" --notes-file texte.md
