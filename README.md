@@ -17,6 +17,7 @@ Lancer : « Mon Budget » dans le menu, ou `./lancer`. Tests : `python3 tests.py
 | `claude_avis.py` | Synthèse d'un titre par Claude Code, sur demande |
 | `appareils.py` | Accès depuis l'iPhone et le Mac : Tailscale et codes d'association |
 | `partage.py` | Ce que voit une personne invitée : les comptes choisis, en lecture seule |
+| `sauvegarde.py` | Copies quotidiennes de la base, sur le PC et dans un second dossier au choix |
 | `mon-budget.service` | Lancement en continu, facultatif : `systemctl --user enable --now ~/Projets/budget/mon-budget.service`, ou `~/.local/share/mon-budget-app/mon-budget.service` avec l'AppImage |
 | `paquet/` | L'AppImage : `paquet/construire` la fabrique, `AppRun` l'installe et la lance |
 | `heberger` | Installe ou met à jour l'app sur ton serveur : `./heberger ubuntu@adresse` ; ajouter `sauver` pour rapporter une copie des données |
@@ -24,6 +25,8 @@ Lancer : « Mon Budget » dans le menu, ou `./lancer`. Tests : `python3 tests.py
 | `NOUVEAUTES.md` | Versions : celle du haut est publiée en release, avec son AppImage, à chaque fusion (`.github/workflows/release.yml`) |
 
 Données : `~/.local/share/mon-budget/` (`budget.db` : tes comptes ; `marche.db` : cours et presse gardés un temps, supprimable).
+
+Sauvegardes : une copie par jour dans `~/.local/share/mon-budget/sauvegardes/`, et une dans le dossier choisi dans Comptes, puis Sauvegarde (clé USB, autre disque ; évite un dossier synchronisé avec un service en ligne, qui enverrait tes données). Pour en restaurer une, quand l'app est arrêtée : `cp copie.db ~/.local/share/mon-budget/budget.db`. La clé Enable Banking n'y figure pas ; une copie venue du second dossier demande aussi d'associer de nouveau tes appareils.
 
 Ce qui sort du PC : les demandes à tes banques et à Enable Banking, et le nom ou symbole des titres consultés. Tes soldes et opérations ne partent que vers tes propres appareils associés, en HTTPS à travers Tailscale, et vers ton serveur si tu utilises `./heberger` (qui y copie aussi la clé de lecture Enable Banking). Si tu invites quelqu'un (Comptes, puis Appareils et partage), ses appareils reçoivent par le même chemin les soldes et opérations des seuls comptes que tu as cochés, jusqu'à ce que tu retires son accès. Si tu cliques sur « Demander à Claude » dans le tri, les libellés affichés sont envoyés à Claude, sans montant ni date.
 À revoir : taux des livrets dans `plan.py` (prochaine révision le 1er février 2027, date `REVISION` à avancer) et prélèvements dans `web/outils.js`.

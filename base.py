@@ -3,7 +3,10 @@ import os
 import sqlite3
 import subprocess
 from collections import defaultdict
+from datetime import date as Jour, timedelta
 from pathlib import Path
+
+from analyse import cle_marchand
 
 DOSSIER = Path(os.environ.get("BUDGET_DONNEES", Path.home() / ".local/share/mon-budget"))
 
@@ -30,6 +33,7 @@ CREATE TABLE IF NOT EXISTS historique(jour TEXT PRIMARY KEY, total INTEGER NOT N
 COLONNES = [("comptes", "details", "TEXT"),
             ("comptes", "part", "INTEGER NOT NULL DEFAULT 100"),  # ta part d'un compte joint, en %
             ("operations", "note", "TEXT"), ("operations", "rembourse", "INTEGER"),  # la dépense que cette rentrée rembourse
+            ("operations", "supprimee", "INTEGER"),  # cachée, mais gardée : la prochaine synchro ne la rajoute pas
             ("appareils", "comptes", "TEXT")]  # NULL : tes appareils ; sinon les seuls comptes montrés à un invité
 
 
@@ -73,16 +77,40 @@ def ecrire_reglage(db, cle, valeur):
     db.execute("INSERT OR REPLACE INTO reglages VALUES(?,?)", (cle, str(valeur)))
 
 
-def ajouter_operations(db, compte, operations):
+def _deplacee(db, compte, date, libelle, montant, groupes, depuis, jusqua):
+    """L'opération déjà connue dont la banque a seulement changé la date, s'il y en a une.
+
+    Il faut le même marchand, le même montant, cinq jours d'écart au plus, et que l'ancienne date ait disparu de ce que
+    la banque renvoie : deux vrais achats identiques y figurent tous les deux."""
+    j = Jour.fromisoformat(date)
+    proches = {}
+    for r in db.execute("SELECT id, date, libelle, supprimee FROM operations WHERE compte=? AND montant=? AND date<>? AND date BETWEEN ? AND ?",
+                        (compte, montant, date, max(depuis, (j - timedelta(days=5)).isoformat()), min(jusqua, (j + timedelta(days=5)).isoformat()))):
+        proches.setdefault(r["date"], []).append(r)
+    for autre in sorted(proches, key=lambda d: abs((Jour.fromisoformat(d) - j).days)):
+        if len(proches[autre]) > len(groupes.get((autre, montant), ())):
+            for r in proches[autre]:
+                if not r["supprimee"] and cle_marchand(r["libelle"]) == cle_marchand(libelle):
+                    return r["id"]
+
+
+def ajouter_operations(db, compte, operations, depuis=None):
     """Ajoute des opérations [(date, libellé, montant)] sans créer de doublon.
 
     On compare le NOMBRE d'opérations de même date et même montant : une synchro et
     un fichier CSV décrivent souvent la même opération avec des libellés différents,
     alors que deux cafés identiques le même jour sont bien deux opérations.
+    « depuis » : premier jour demandé à la banque ; à défaut, celui de la plus ancienne opération reçue.
     """
+    operations = list(operations)
+    if not operations:
+        return 0
+    jours = [o[0] for o in operations]
+    depuis, jusqua = min(depuis or min(jours), min(jours)), Jour.today().isoformat() if depuis else max(jours)
     groupes = defaultdict(list)
     for date, libelle, montant in operations:
         groupes[date, montant].append(" ".join(libelle.split()) or "Sans libellé")
+    recues = {k: list(l) for k, l in groupes.items()}
     ajoutees = 0
     for (date, montant), libelles in groupes.items():
         connus = [r[0] for r in db.execute(
@@ -93,6 +121,9 @@ def ajouter_operations(db, compte, operations):
             if deja in libelles:
                 libelles.remove(deja)
         for libelle in libelles[:max(0, manque)]:
+            if ident := _deplacee(db, compte, date, libelle, montant, recues, depuis, jusqua):
+                db.execute("UPDATE operations SET date=? WHERE id=?", (date, ident))
+                continue
             db.execute("INSERT INTO operations(compte,date,libelle,montant) VALUES(?,?,?,?)",
                        (compte, date, libelle, montant))
             ajoutees += 1

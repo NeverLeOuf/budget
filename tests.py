@@ -5,7 +5,7 @@ from pathlib import Path
 
 os.environ["BUDGET_DONNEES"] = tempfile.mkdtemp()
 os.environ["BUDGET_PORT"] = "8799"
-import analyse, banque, base, bourse, demo, fenetre, serveur
+import analyse, banque, base, bourse, demo, fenetre, sauvegarde, serveur
 
 AUJ = date(2026, 12, 23)
 
@@ -33,6 +33,98 @@ class Tests(unittest.TestCase):
         self.assertEqual(base.ajouter_operations(db, "a", [cafe, cafe]), 0)
         self.assertEqual(base.ajouter_operations(db, "a", [("2026-12-01", "AUTRE LIBELLE", -150)]), 0)
         self.assertEqual(base.ajouter_operations(db, "a", [cafe, cafe, ("2026-12-01", "THE", -150)]), 1)
+
+    def test_date_deplacee(self):
+        db = base.ouvrir(":memory:")
+        db.execute("INSERT INTO comptes(id,nom) VALUES('a','A')")
+        dates = lambda: [r[0] for r in db.execute("SELECT date FROM operations WHERE montant=-8640 ORDER BY date")]
+        base.ajouter_operations(db, "a", [("2026-12-18", "CARTE 18/12 LECLERC", -8640)])
+        db.execute("UPDATE operations SET note='#fete'")
+        # La banque ne renvoie plus l'ancienne date : même opération, la note reste.
+        self.assertEqual(base.ajouter_operations(db, "a", [("2026-12-20", "CARTE X1 18/12 LECLERC", -8640)], "2026-12-10"), 0)
+        self.assertEqual([tuple(r) for r in db.execute("SELECT date,note FROM operations")], [("2026-12-20", "#fete")])
+        # Les deux dates sont renvoyées : deux vrais achats.
+        self.assertEqual(base.ajouter_operations(db, "a", [("2026-12-20", "CARTE LECLERC", -8640), ("2026-12-22", "CARTE LECLERC", -8640)], "2026-12-10"), 1)
+        # Autre marchand, ancienne date hors de la période reçue, ou trop loin : rien n'est fusionné.
+        self.assertEqual(base.ajouter_operations(db, "a", [("2026-12-23", "CARTE LIDL", -8640)], "2026-12-23"), 1)
+        self.assertEqual(base.ajouter_operations(db, "a", [("2026-12-24", "CARTE LECLERC", -8640)]), 1)
+        self.assertEqual(dates(), ["2026-12-20", "2026-12-22", "2026-12-23", "2026-12-24"])
+
+    def test_supprimer_operation(self):
+        db = base.ouvrir(":memory:")
+        db.execute("INSERT INTO comptes(id,nom) VALUES('a','A')")
+        op = [("2026-12-18", "CARTE LECLERC", -8640)]
+        base.ajouter_operations(db, "a", op)
+        serveur.action("operation-supprimer", db, {"id": 1})
+        self.assertEqual(analyse.charger(db), [])
+        self.assertEqual(base.ajouter_operations(db, "a", op, "2026-12-10"), 0)  # la synchro ne la ramène pas
+        self.assertEqual(base.ajouter_operations(db, "a", [("2026-12-20", "CARTE LECLERC", -8640)], "2026-12-10"), 1)  # ni n'avale un autre achat
+        serveur.action("operation-supprimer", db, {"id": 1, "remettre": True})
+        self.assertEqual(len(analyse.charger(db)), 2)
+        with self.assertRaises(banque.Erreur):
+            serveur.action("operation-supprimer", db, {"id": 99})
+
+    def test_virement_recu(self):
+        db = base.ouvrir(":memory:")
+        db.execute("INSERT INTO comptes(id,nom) VALUES('a','A')")
+        attendu = {"VIR INST RECU PAUL DUPONT": (30000, "Revenus"), "AVOIR CARTE AMAZON": (2000, "Achats"), "VIR RECU CPAM": (1500, "Santé"), "CARTE PAUL": (-900, "Restaurants"), "VIR RECU SALAIRE": (150000, "Revenus")}
+        base.ajouter_operations(db, "a", [("2026-12-10", l, m) for l, (m, _) in attendu.items()])
+        self.assertEqual({o["libelle"]: o["cat"] for o in analyse.charger(db)}, {l: c for l, (_, c) in attendu.items()})
+        self.assertEqual(analyse.etat(db, aujourdhui=AUJ)["revenus"], 180000)
+
+    def test_paiements_espaces(self):
+        db = base.ouvrir(":memory:")
+        db.execute("INSERT INTO comptes(id,nom,type,solde) VALUES('a','A','courant',100000)")
+        ops = [(f"2026-{m:02}-28", "VIR SALAIRE", 150000) for m in range(1, 12)]
+        ops += [("2025-01-15", "PRLV ASSURANCE AUTO", -60000), ("2026-01-15", "PRLV ASSURANCE AUTO", -66000)]
+        ops += [(f"2026-{m:02}-05", "PRLV EAU", v) for m, v in ((3, -9000), (6, -8000), (9, -9500), (12, -9000))]
+        ops += [("2025-02-01", "CARTE HOTEL", -8000), ("2026-02-01", "CARTE HOTEL", -9500)]  # deux séjours, pas un abonnement
+        ops += [(f"{a}-06-20", "VIR RECU PRIME", 300000) for a in (2025, 2026)]
+        base.ajouter_operations(db, "a", ops)
+        e = analyse.etat(db, aujourdhui=AUJ)
+        self.assertEqual({r["nom"]: (r["pas"], r["prochain"]) for r in e["regulieres"]}, {"Salaire": (1, "2026-12-28"), "Assurance Auto": (12, "2027-01-15"), "Eau": (3, "2027-03-05"), "Prime": (12, "2027-06-20")})
+        self.assertEqual([x for x in e["previsions"]["evenements"] if x[2] < 0], [["2027-01-15", "Assurance Auto", -66000], ["2027-03-05", "Eau", -9000]])
+        self.assertEqual(e["vie"]["horizon"], "2026-12-28")  # une prime annuelle ne repousse pas la prochaine paie
+        self.assertNotIn("hausse", [a["type"] for a in e["alertes"]])  # hausse vieille de onze mois
+
+    def test_sauvegarde(self):
+        import sqlite3
+        verrou, avant = threading.RLock(), base.DOSSIER
+        with tempfile.TemporaryDirectory() as t:
+            t, base.DOSSIER = Path(t), Path(t) / "donnees"
+            try:
+                db = base.ouvrir()
+                sauvegarde.passer(db, verrou)
+                self.assertEqual(sauvegarde.copies(sauvegarde.ici()), [])  # rien à garder encore
+                db.execute("INSERT INTO comptes(id,nom) VALUES('a','A')")
+                db.execute("INSERT INTO appareils VALUES('secret-appareil','iPhone','2026-01-01','2026-01-01',NULL)")
+                base.ecrire_reglage(db, "relais", "secret-relais")
+                db.commit()
+                sauvegarde.passer(db, verrou)
+                copie, = sauvegarde.copies(sauvegarde.ici())
+                self.assertEqual(copie.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(sqlite3.connect(copie).execute("SELECT nom FROM comptes").fetchall(), [("A",)])
+                for mauvais in (str(t / "absent"), "relatif", str(base.DOSSIER)):
+                    with self.assertRaises(banque.Erreur):
+                        sauvegarde.choisir(db, verrou, mauvais)
+                cle = t / "cle"
+                cle.mkdir()
+                sauvegarde.choisir(db, verrou, str(cle))
+                loin, = sauvegarde.copies(cle)
+                self.assertNotIn(b"secret-", loin.read_bytes())
+                self.assertEqual(sauvegarde.etat(db, verrou)["dehors_derniere"], date.today().isoformat())
+                loin.unlink()  # disque débranché : le dossier est là, mais vide
+                sauvegarde.passer(db, verrou)
+                self.assertEqual(list(cle.iterdir()), [])
+                (cle / "photo.db").touch()
+                for n in range(500):
+                    (cle / f"mon-budget-{date(2025, 1, 1) + timedelta(days=n)}.db").touch()
+                sauvegarde.ranger(cle)
+                self.assertTrue((cle / "photo.db").exists())
+                self.assertEqual(len(sauvegarde.copies(cle)), 14 + 11)
+                db.close()
+            finally:
+                base.DOSSIER = avant
 
     def test_reste_a_vivre(self):
         db = base.ouvrir(":memory:")

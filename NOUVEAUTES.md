@@ -2,6 +2,19 @@
 
 La section du haut est publiée en release à chaque fusion dans `main`, si sa version ne l'est pas encore.
 
+## 1.2.0
+
+### Corrections
+
+- **Revenus** : un virement reçu d'une personne dont le nom ressemble à une enseigne (« Paul Dupont ») compte comme une rentrée. S'il rembourse une dépense, ouvre-le pour le relier.
+- **Prévisions** : les paiements tous les 3, 6 ou 12 mois sont repérés et placés à leur date. Un paiement annuel se repère après deux ans.
+- **Doublons** : une opération dont la banque change la date de quelques jours n'est plus comptée deux fois. Tu peux aussi supprimer une opération en trop.
+- **Bourse** : « Cours indisponibles » s'affiche à la place de 0 €.
+
+### Nouveautés
+
+- **Sauvegarde** : une copie de tes données par jour sur le PC. Dans Comptes, puis Sauvegarde, choisis une clé USB ou un autre disque pour te protéger aussi d'une panne.
+
 ## 1.1.0
 
 ### Nouveautés
