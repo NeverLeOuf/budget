@@ -27,6 +27,7 @@ import claude_avis
 import demo
 import fenetre
 import partage
+import sauvegarde
 
 PORT = int(os.environ.get("BUDGET_PORT", 8765))
 WEB = Path(__file__).resolve().parent / "web"
@@ -37,7 +38,7 @@ HOTES = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 VEILLE = 30 * 60  # arrêt automatique sans page ouverte
 PERMANENT = os.environ.get("BUDGET_PERMANENT") == "1"  # lancé par systemd : reste allumé et synchronise seul
 HEBERGE = os.environ.get("BUDGET_HEBERGE") == "1"  # sur un serveur sans écran : les appareils associés gèrent tout
-SUR_PC = {"epargne", "cle", "relais"} | (set() if HEBERGE else {"connexion", "retour", "code", "appareil-supprimer", "soldes"})  # refusé aux autres appareils
+SUR_PC = {"sauvegarde", "epargne", "cle", "relais"} | (set() if HEBERGE else {"connexion", "retour", "code", "appareil-supprimer", "soldes"})  # refusé aux autres appareils
 INVITE = {"/api/vivant", "/api/etat", "/api/annee", "/api/flux", "/api/operations", "/api/export"}  # tout le reste est refusé à un invité
 verrou = threading.RLock()
 synchro = threading.Lock()
@@ -128,7 +129,14 @@ def rembourser(db, d):
     db.execute("UPDATE operations SET rembourse=? WHERE id=?", (d.get("depense") or None, d["id"]))
 
 
+def supprimer_operation(db, d):
+    """Cache une opération comptée en trop, ou la remet. Sans elle, une dépense qu'elle remboursait redevient entière."""
+    if not db.execute("UPDATE operations SET supprimee=? WHERE id=?", (None if d.get("remettre") else 1, d["id"])).rowcount:
+        raise banque.Erreur("Opération introuvable.")
+
+
 LOCALES = {
+    "operation-supprimer": supprimer_operation,
     "note": noter, "rembourse": rembourser,
     "plan": regler_plan,
     "classer": classer, "budget": budget, "objectif": objectif, "suivre": suivre, "position": position,
@@ -216,6 +224,9 @@ def action(nom, db, d):
 
     if db is not bases["reel"]:
         raise B.Erreur("Passe d'abord sur « Mes données » : l'exemple ne se connecte pas aux banques.")
+    if nom == "sauvegarde":
+        sauvegarde.choisir(db, verrou, d.get("dossier"))
+        return sauvegarde.etat(db, verrou)
     if nom == "relais":
         lien = appareils.relier(d["adresse"], d["code"])
         with verrou:
@@ -444,6 +455,8 @@ class Page(BaseHTTPRequestHandler):
                     l = partage.lister(bases["reel"])
                     noms = analyse.noms_courts(analyse.lire_comptes(bases["reel"]))
                 return self.repondre(200, {"appareils": l, "comptes": list(noms.items()), "permanent": PERMANENT, "service": str(WEB.parent / "mon-budget.service"), **appareils.reseau(PORT)} if self.local or HEBERGE else {"distant": True})
+            if u.path == "/api/sauvegarde":
+                return self.repondre(200, sauvegarde.etat(bases["reel"], verrou) if self.local else {"distant": True})
             if u.path == "/api/titres" and db:
                 return self.repondre(200, mes_titres(db))
             if u.path in MARCHE:
@@ -544,6 +557,7 @@ def main():
         sys.exit(f"Impossible d'ouvrir le port {PORT} : {e}")
     s.daemon_threads, s.relancer = True, False
     threading.Thread(target=surveiller, args=(s,), daemon=True).start()
+    threading.Thread(target=sauvegarde.en_continu, args=(bases["reel"], verrou), daemon=True).start()
     if PERMANENT:
         threading.Thread(target=synchro_de_fond, daemon=True).start()
     print(f"Mon Budget : http://127.0.0.1:{PORT}")

@@ -216,7 +216,7 @@ def telecharger(app_id, uid, derniere):
         ops += [o for o in map(convertir, r.get("transactions") or []) if o]
         suite = r.get("continuation_key")
         if not suite:
-            return solde, ops
+            return solde, ops, params["date_from"] if derniere else None  # au premier appel, la banque peut donner moins que demandé
     raise Erreur("Trop de pages d'opérations reçues, synchro interrompue.")
 
 
@@ -233,9 +233,9 @@ def synchroniser(db, verrou):
     for c in comptes:
         ligne = {"compte": f"{c['banque']} · {c['nom']}"}
         try:
-            solde, ops = telecharger(app_id, c["uid"], c["maj"])
+            solde, ops, depuis = telecharger(app_id, c["uid"], c["maj"])
             with verrou:
-                ligne["ajoutees"] = base.ajouter_operations(db, c["id"], ops)
+                ligne["ajoutees"] = base.ajouter_operations(db, c["id"], ops, depuis)
                 maintenant = datetime.now().isoformat(timespec="minutes")
                 db.execute("UPDATE comptes SET maj=?, solde=COALESCE(?,solde), solde_date=? WHERE id=?",
                            (maintenant, solde, maintenant[:10], c["id"]))

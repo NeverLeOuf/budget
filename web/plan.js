@@ -109,8 +109,8 @@ function acheter() {
 function arreter(sorties) {
   const l = sorties.filter(r => ['Abonnements', 'Télécom', 'Jeux et loisirs'].includes(r.cat)).sort((a, b) => a.montant - b.montant).slice(0, 10); if (!l.length) return null;
   const stop = new Set(), res = el('div', {ariaLive: 'polite'});
-  const voir = () => { const m = -[...stop].reduce((a, r) => a + r.montant, 0); res.replaceChildren(...(m ? [el('.geant', {}, euros(m * 12, 0)), el('p.sous', {}, `gardés par an${E.plan && E.plan.marge > 0 ? `, soit ${pct(m / E.plan.marge, 0, false)} d’épargne en plus chaque mois` : ''}`)] : [])); };
-  return carte('Et si j’arrêtais ?', el('p.doux', {}, 'Coche pour voir. Rien n’est résilié.'), l.map(r => el('button.arret', {type: 'button', 'aria-pressed': false, onclick: ev => { const oui = !stop.has(r), b = ev.currentTarget; oui ? stop.add(r) : stop.delete(r); b.setAttribute('aria-pressed', oui); b.querySelector('.coche').textContent = oui ? '✓' : ''; voir(); }}, el('span.coche'), el('span.n', {}, r.nom), el('b', {}, euros(-r.montant)))), res);
+  const voir = () => { const m = -[...stop].reduce((a, r) => a + r.montant / r.pas, 0); res.replaceChildren(...(m ? [el('.geant', {}, euros(m * 12, 0)), el('p.sous', {}, `gardés par an${E.plan && E.plan.marge > 0 ? `, soit ${pct(m / E.plan.marge, 0, false)} d’épargne en plus chaque mois` : ''}`)] : [])); };
+  return carte('Et si j’arrêtais ?', el('p.doux', {}, 'Coche pour voir. Rien n’est résilié.'), l.map(r => el('button.arret', {type: 'button', 'aria-pressed': false, onclick: ev => { const oui = !stop.has(r), b = ev.currentTarget; oui ? stop.add(r) : stop.delete(r); b.setAttribute('aria-pressed', oui); b.querySelector('.coche').textContent = oui ? '✓' : ''; voir(); }}, el('span.coche'), el('span.n', {}, r.nom), el('b', {}, euros(-r.montant) + (r.pas === 12 ? ' par an' : r.pas > 1 ? ` tous les ${r.pas} mois` : '')))), res);
 }
 
 // ---------- Bilan du mois : une phrase, quelques faits, un calendrier ----------

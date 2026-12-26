@@ -8,7 +8,7 @@ let periode = 'mois';
 function detailAlerte(a) {
   return {decouvert: () => `À ton rythme actuel, ton solde passerait sous zéro le ${jour(a.date)}, jusqu'à ${euros(a.montant, 0)}.`,
     hausse: () => `${euros(a.avant)} avant, ${euros(a.montant)} maintenant.`,
-    double: () => `${a.nom} : ${euros(a.montant)} prélevés deux fois autour du ${jour(a.date)}. Normal si tu as payé deux fois.`,
+    double: () => `${a.nom} : ${euros(a.montant)} prélevés deux fois autour du ${jour(a.date)}. Normal si tu as payé deux fois ; sinon, ouvre l’opération en trop pour la supprimer.`,
     inhabituel: () => `${a.nom} : ${euros(a.montant)} le ${jour(a.date)}.`,
     ancien: () => `Il date du ${jour(a.date)}. À refaire dans Comptes.`,
     panne: () => `Dernière lecture réussie le ${jour(a.date)}. Synchronise ou reconnecte la banque : d’ici là, tes chiffres sont incomplets.`,
@@ -147,9 +147,9 @@ PAGES.budget = arg => {
   if (vue === 'bilan') { const m = el('span', {hidden: vueBilan !== 'mois'}, choixMois()), z = el('div'), voir = () => { m.hidden = vueBilan !== 'mois'; z.replaceChildren(...[vueBilan === 'mois' ? bilanMois() : bilanAnnee()].flat().filter(Boolean)); }; voir();
     return [tete('Budget', m, segments([['mois', 'Mois'], ['annee', 'Année']], vueBilan, k => { vueBilan = k; voir(); }, 'Bilan')), nav, z]; }
   if (vue === 'reguliers') {
-    const sorties = E.regulieres.filter(r => r.montant < 0), rentrees = E.regulieres.filter(r => r.montant > 0), mensuel = -sorties.reduce((a, r) => a + r.montant, 0), zone = el('div');
-    const lignes = l => [...l].sort((a, b) => triReguliers === 'date' ? a.prochain.localeCompare(b.prochain) : Math.abs(b.montant) - Math.abs(a.montant)).map(r => rang(r.cat, r.nom, `vers le ${jour(r.prochain)} · ${euros(Math.abs(r.montant) * 12, 0)} par an`, euros(Math.abs(r.montant)), () => versOps('', r.nom)));
-    const voir = () => zone.replaceChildren(...(sorties.length ? lignes(sorties) : [el('p.doux', {}, 'Il faut 3 mois d’opérations pour les repérer.')])); voir();
+    const sorties = E.regulieres.filter(r => r.montant < 0), rentrees = E.regulieres.filter(r => r.montant > 0), mensuel = -sorties.reduce((a, r) => a + r.montant / r.pas, 0), zone = el('div');
+    const lignes = l => [...l].sort((a, b) => triReguliers === 'date' ? a.prochain.localeCompare(b.prochain) : Math.abs(b.montant) - Math.abs(a.montant)).map(r => rang(r.cat, r.nom, `vers le ${jour(r.prochain)} · ${r.pas === 12 ? 'une fois par an' : (r.pas > 1 ? `tous les ${r.pas} mois · ` : '') + euros(Math.abs(r.montant) * 12 / r.pas, 0) + ' par an'}`, euros(Math.abs(r.montant)), () => versOps('', r.nom)));
+    const voir = () => zone.replaceChildren(...(sorties.length ? lignes(sorties) : [el('p.doux', {}, 'Il faut 3 mois d’opérations pour les repérer, et deux ans pour un paiement annuel.')])); voir();
     return [tete('Budget'), nav, troisMois(), el('.principal', {}, el('div', {}, carte(null, el('.entete', {}, el('h2', {}, 'Ce qui part tout seul'), segments([['date', 'Par date'], ['montant', 'Par montant']], triReguliers, k => { triReguliers = k; voir(); }, 'Ordre')), zone)),
       el('div', {}, carte(null, el('h2.sur', {}, 'Total par mois'), el('.geant', {}, euros(mensuel, 0)), el('p.sous', {}, `soit ${euros(mensuel * 12, 0)} par an`)), fraisBanque(), !E.invite && arreter(sorties), rentrees.length ? carte('Ce qui arrive tout seul', lignes(rentrees)) : null))];
   }
@@ -234,7 +234,9 @@ function detailOp(o, apres) {
   if (o.rembourse) zone.append(el('button.lien', {type: 'button', onclick: relier(null, 'Lien retiré.')}, `Ne plus relier à ${o.rembourse}`));
   else if (o.montant > 0 && !['Virement interne', 'Épargne'].includes(o.cat)) zone.append(el('button.sec', {type: 'button', onclick: proposer}, 'C’est un remboursement'));
   return [el('small', {}, o.libelle), el('form.outils', {onsubmit: agir(async ev => { await envoyer('note', {id: o.id, note: ev.target.elements.note.value}); await apres(); dire('Note enregistrée.'); })},
-    champ('note', {value: o.note || '', maxLength: 200, placeholder: 'ex. #vacances, cadeau de Léa'}, 'Note, avec des #étiquettes si tu veux'), el('button.sec', {}, 'Enregistrer')), zone, suivre];
+    champ('note', {value: o.note || '', maxLength: 200, placeholder: 'ex. #vacances, cadeau de Léa'}, 'Note, avec des #étiquettes si tu veux'), el('button.sec', {}, 'Enregistrer')), zone, suivre,
+    el('button.lien', {type: 'button', onclick: agir(async () => { if (!confirm(`Supprimer « ${o.nom} », ${euros(o.montant)}, de l’app ?\n\nÀ faire seulement si elle est comptée en trop : la banque n’est pas touchée et le solde ne change pas.`)) return;
+      await envoyer('operation-supprimer', {id: o.id}); await apres(); dire('Opération supprimée.', 'Annuler', async () => { try { await envoyer('operation-supprimer', {id: o.id, remettre: true}); await apres(); } catch (e) { dire(panne(e)); } }); })}, 'Supprimer cette opération')];
 }
 
 // ---------- Opérations : tout l'historique, groupé par jour ----------

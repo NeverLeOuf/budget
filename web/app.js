@@ -5,7 +5,7 @@ const options = choisi => Object.entries(TYPES).map(([k, v]) => el('option', {va
 const bilan = r => { const n = r.bilan.reduce((a, l) => a + (l.ajoutees || 0), 0), rates = r.bilan.filter(l => l.erreur);
   dire([rates.length < r.bilan.length || !rates.length ? n ? `${n} nouvelle${n > 1 ? 's' : ''} opération${n > 1 ? 's' : ''}.` : 'Comptes à jour.' : '', ...rates.map(l => l.compte + ' : ' + l.erreur)].filter(Boolean).join('\n')); };
 
-const RUBRIQUES = [['', 'Mes comptes'], ['connexions', 'Banques et import'], ['appareils', 'Appareils et partage']];
+const RUBRIQUES = [['', 'Mes comptes'], ['connexions', 'Banques et import'], ['appareils', 'Appareils et partage'], ['sauvegarde', 'Sauvegarde']];
 const GENRES = [['courant', 'Comptes courants'], ['epargne', 'Épargne'], ['placement', 'Placements'], ['bien', 'Biens'], ['pret', 'Prêts']];
 const solde = c => c.solde === null ? 'inconnu' : euros(c.solde);
 const ecusson = c => el('i.ecusson', {'aria-hidden': 'true', 'data-banque': SIGLE[c.maison] || ''}, SIGLE[c.maison] || (c.maison || c.titre)[0].toUpperCase());
@@ -25,6 +25,7 @@ PAGES.comptes = arg => {
   const vue = mode === 'demo' ? '' : arg, onglets = mode === 'demo' ? null : el('nav.sous-onglets', {ariaLabel: 'Rubriques des comptes'}, RUBRIQUES.map(([k, t]) => el('a', {href: '#comptes' + (k && '/' + k), ...(k === (vue || '') && {'aria-current': 'page'})}, t)));
   if (vue === 'connexions') return [tete('Comptes'), onglets, el('.etroit', {}, E.cle ? connecter() : cle(), el('h2.rayon', {}, 'Sans connexion à la banque'), replier('Saisir un solde à la main', 'Pour un livret, un PEA ou un prêt que l’app ne sait pas lire', ajouter()), replier('Importer un fichier CSV', 'La solution de secours, depuis le site de ta banque', importer()))];
   if (vue === 'appareils') return [tete('Comptes'), onglets, el('.etroit', {}, mesAppareils(), relais())];
+  if (vue === 'sauvegarde') return [tete('Comptes'), onglets, el('.etroit', {}, sauvegardes())];
   if (!E.comptes.length) return [tete('Comptes'), onglets, carte(null, el('p.doux', {}, 'Aucun compte. Commence par « Banques et import ».'))];
   return [tete('Comptes'), onglets, evolution(), el('.principal', {}, el('div', {}, parGenre(ficheCompte)),
     el('div', {}, mode === 'demo' ? carte(null, el('p', {}, 'Passe sur « Mes données » pour connecter une vraie banque.')) : miseAJour(), prets()))];
@@ -70,6 +71,19 @@ function mesAppareils() {
     d.appareils.length ? el('ul.liste', {style: 'margin-top:12px'}, d.appareils.map(a => el('li', {}, el('div', {}, a.nom, el('small', {}, `${a.partage ? `lecture seule : ${a.partage.join(', ') || 'plus aucun compte'} · ` : ''}associé le ${jour(a.cree)}, vu le ${jour(a.vu)}`)), el('button.lien', {onclick: agir(async () => { if (confirm(`Retirer l’accès à « ${a.nom} » ?`)) { await envoyer('appareil-supprimer', {mode: 'reel', id: a.id}); dessiner(); } })}, 'Retirer')))) : null,
     !d.permanent ? [el('p.doux', {style: 'margin-top:12px'}, 'L’app s’arrête 30 minutes après la dernière visite. Pour la consulter à tout moment depuis tes appareils, lance-la à chaque ouverture de session avec cette commande :'), copier(`systemctl --user enable --now "${d.service}"`)] : null], 110));
   return carte('iPhone, Mac et autres appareils', zone);
+}
+function sauvegardes() {
+  const zone = el('div'), choisir = (dossier, texte) => agir(async ev => { const r = await envoyer('sauvegarde', {dossier: dossier ?? ev.target.elements.dossier.value}); zone.replaceChildren(...voir(r)); dire(texte); }, 'Copie…');
+  const voir = d => [carte('Sur ce PC', el('p', {}, d.derniere ? `Dernière copie le ${jour(d.derniere, LONG)}. L’app en fait une par jour.` : 'La première copie se fait dans les minutes qui suivent l’ajout d’un compte.'),
+      el('p.doux', {}, 'Elle garde les 14 dernières, puis une par mois pendant un an, dans ', el('code', {}, d.ici), '. Ces copies protègent d’une erreur, pas d’une panne du disque.')),
+    carte('Sur un autre disque', d.dehors ? [el('p', {}, d.dehors_derniere ? `Dernière copie le ${jour(d.dehors_derniere, LONG)} dans ` : 'Disque non branché, ou copies retirées : ', el('code', {}, d.dehors)),
+        d.meme_disque ? el('p.moins', {}, 'Ce dossier est sur le même disque que tes données : il ne protège pas d’une panne.') : null,
+        el('p.doux', {}, 'Une copie s’y ajoute chaque jour où l’app est ouverte et le disque branché.')]
+      : el('p', {}, 'Indique un dossier sur une clé USB ou un second disque : l’app y copiera tes données chaque jour.'),
+      el('form.outils', {onsubmit: choisir(null, 'Copie faite et vérifiée.')}, champ('dossier', {required: true, value: d.dehors, size: 36, placeholder: '/run/media/toi/MA_CLE'}, 'Chemin du dossier'), el('button.go', {}, 'Copier maintenant')),
+      d.dehors ? el('button.lien', {onclick: choisir('', 'L’app n’y copiera plus rien. Les copies déjà faites restent.')}, 'Ne plus utiliser ce dossier') : null,
+      el('p.doux', {}, 'La copie contient tes comptes en clair : garde ce disque en lieu sûr. Si le dossier est synchronisé avec un service en ligne, tes données y partiront aussi.'))];
+  zone.append(plusTard(lireNeuf('/api/sauvegarde'), voir)); return zone;
 }
 const cle = () => el('section', {}, el('h2', {}, 'Activer la synchro automatique'),
   el('p', {}, 'Elle passe par Enable Banking, un service européen agréé, gratuit pour tes propres comptes. L’accès sert uniquement à lire tes comptes, et tu saisis ton mot de passe sur le site de ta banque, jamais ici.'),
@@ -139,7 +153,7 @@ const palette = $('#palette');
 function ouvrirPalette() {
   if (palette.open || !E) return;
   const aller = h => () => { location.hash = h; }, simple = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  const fixes = [...[...document.querySelectorAll('#onglets a:not([hidden])')].map(a => [a.textContent.trim(), 'Page', aller(a.hash), a.hash.slice(1)]), ['Connecter une banque, importer un fichier', 'Page', aller('comptes/connexions')], ['iPhone, Mac et autres appareils', 'Page', aller('comptes/appareils')], ['Trier mes dépenses', 'Page', aller('trier')],
+  const fixes = [...[...document.querySelectorAll('#onglets a:not([hidden])')].map(a => [a.textContent.trim(), 'Page', aller(a.hash), a.hash.slice(1)]), ['Connecter une banque, importer un fichier', 'Page', aller('comptes/connexions')], ['iPhone, Mac et autres appareils', 'Page', aller('comptes/appareils')], ...(E.local ? [['Sauvegarder mes données', 'Page', aller('comptes/sauvegarde')]] : []), ['Trier mes dépenses', 'Page', aller('trier')],
     ...Object.entries(OUTILS).map(([k, o]) => [o[0], 'Outil · ' + o[1], aller('outils/' + k)]), [masque ? 'Afficher les montants' : 'Masquer les montants', 'Action', () => $('#masquer').click()], [mode === 'demo' ? 'Voir mes données' : 'Voir l’exemple', 'Action', () => basculer(mode === 'demo' ? 'reel' : 'demo')],
     ...E.categories.map(c => [c, 'Catégorie', aller('operations/' + encodeURIComponent(c))])]
     .filter(f => !E.invite || f[1] === 'Catégorie' || f[0].endsWith('les montants') || f[1] === 'Page' && POUR_INVITE.includes(f[3]));

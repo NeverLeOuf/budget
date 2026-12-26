@@ -27,6 +27,8 @@ MOTS = [
     ("Retraits", r"RETRAIT|\bDAB\b"),
 ]
 MOTS = [(c, re.compile(m)) for c, m in MOTS]
+# Un virement reçu dont le nom ressemble à une enseigne (« Paul Dupont ») est une rentrée, pas une dépense en moins.
+ENSEIGNES = {"Télécom", "Abonnements", "Courses", "Restaurants", "Transports", "Jeux et loisirs", "Achats"}
 CATEGORIES = [c for c, _ in MOTS] + ["Virement interne", "Autres"]
 HORS_DEPENSES = {"Virement interne", "Épargne"}
 GROUPES = {"Essentiel": ("Logement", "Courses", "Transports", "Santé", "Télécom", "Prêt", "Frais et impôts"),
@@ -72,6 +74,9 @@ def beau(texte):
     if texte != texte.upper():
         return " ".join(m.capitalize() if len(m) > 3 and m.isupper() else m for m in mots)
     return " ".join(m if m in SIGLES else m.lower() if i and m in ("DE", "DU", "LA", "LE", "ET", "DES") else m.capitalize() for i, m in enumerate(mots))
+
+
+VIREMENT, PAR_CARTE = re.compile(r"\bVIR(EMENT)?\b"), re.compile(r"CARTE|AVOIR|PRLV|PRELEV")
 
 
 @lru_cache(maxsize=20000)
@@ -156,7 +161,7 @@ def charger(db):
     """Toutes les opérations, de la plus récente à la plus ancienne. « montant » est ta part, « entier » le montant de la banque."""
     parts = dict(db.execute("SELECT id, part FROM comptes").fetchall())
     regles = dict(db.execute("SELECT cle, categorie FROM regles").fetchall())
-    ops = [dict(r) for r in db.execute("SELECT * FROM operations ORDER BY date DESC, id DESC")]
+    ops = [dict(r) for r in db.execute("SELECT * FROM operations WHERE supprimee IS NULL ORDER BY date DESC, id DESC")]
     par_montant = defaultdict(list)
     for o in ops:
         o["jour"] = date.fromisoformat(o["date"])
@@ -180,6 +185,8 @@ def charger(db):
         if not o["cat"]:
             t = simplifier(o["libelle"])
             o["cat"] = next((c for c, m in MOTS if m.search(t)), None)
+            if o["cat"] in ENSEIGNES and o["montant"] > 0 and VIREMENT.search(t) and not PAR_CARTE.match(t):
+                o["cat"] = "Revenus"
             if not o["cat"]:
                 o["cat"] = "Revenus" if o["montant"] > 0 else "Autres"
     par_id = {o["id"]: o for o in ops}
@@ -221,6 +228,21 @@ def _mensuel(groupe):
             and all(abs(abs(o["montant"]) - m) <= max(300, m * 0.25) for o in groupe[-3:]))
 
 
+def _espace(groupe):
+    """Nombre de mois entre deux paiements : 3, 6 ou 12, sinon None. Un trimestre se confirme sur trois paiements, une année sur deux."""
+    ecarts = [(b["jour"] - a["jour"]).days for a, b in zip(groupe, groupe[1:])][-3:]
+    pas = next((p for p, mini, maxi, n in ((3, 80, 102, 2), (6, 170, 196, 2), (12, 350, 381, 1)) if len(ecarts) >= n and all(mini <= e <= maxi for e in ecarts)), None)
+    if not pas:
+        return None
+    # Un prélèvement peut varier (eau, assurance) ; deux achats par carte à un an d'écart doivent être presque identiques.
+    ecart = .3 if PRELEVE.search(simplifier(groupe[-1]["libelle"])) else .06
+    m = statistics.median(abs(o["montant"]) for o in groupe[-4:])
+    return pas if all(abs(abs(o["montant"]) - m) <= max(50, m * ecart) for o in groupe[-4:]) else None
+
+
+PRELEVE = re.compile(r"\bPRLV\b|PRELEV|COTISATION|ECHEANCE")
+
+
 def regulieres(ops, aujourdhui):
     groupes = defaultdict(list)
     for o in reversed(ops):
@@ -229,20 +251,25 @@ def regulieres(ops, aujourdhui):
     trouves = []
     for g in groupes.values():
         if _mensuel(g):
-            trouves.append(g)
+            trouves.append((g, 1))
+        elif pas := _espace(g):
+            trouves.append((g, pas))
         else:  # même marchand, plusieurs paiements différents chaque mois
             montants = defaultdict(list)
             for o in g:
                 montants[o["montant"]].append(o)
-            trouves += [s for s in montants.values() if _mensuel(s)]
+            for s in montants.values():
+                pas = 1 if _mensuel(s) else _espace(s) if PRELEVE.search(simplifier(s[-1]["libelle"])) else None
+                if pas:
+                    trouves.append((s, pas))
     res = []
-    for g in trouves:
+    for g, pas in trouves:
         d = g[-1]
-        prochain = ajouter_mois(d["jour"])
-        if (aujourdhui - prochain).days > 10:
+        prochain = ajouter_mois(d["jour"], pas)
+        if (aujourdhui - prochain).days > (10 if pas == 1 else 20):
             continue  # terminé ou résilié
         res.append({"cle": d["cle"], "nom": nom_lisible(d["libelle"], d["montant"]), "compte": d["compte"],
-                    "cat": d["cat"], "montant": d["montant"], "avant": g[-2]["montant"],
+                    "cat": d["cat"], "montant": d["montant"], "avant": g[-2]["montant"], "pas": pas,
                     "dernier": d["date"], "prochain": max(prochain, aujourdhui).isoformat(),
                     "ids": [o["id"] for o in g]})
     return sorted(res, key=lambda r: r["prochain"])
@@ -292,7 +319,7 @@ def _rythme(ops, reg, courants, t):
 
 def _echeances(reg, courants, t, jours):
     return [(d, r) for r in reg if r["compte"] in courants for n in range(5)
-            if (d := ajouter_mois(date.fromisoformat(r["prochain"]), n)) <= t + timedelta(days=jours)]
+            if (d := ajouter_mois(date.fromisoformat(r["prochain"]), n * r["pas"])) <= t + timedelta(days=jours)]
 
 
 def erreurs_passees(ops, courants, auj):
@@ -352,7 +379,7 @@ def etat(db, mois=None, aujourdhui=None):
 
     # Horizon : la prochaine rentrée régulière, sinon la fin du mois.
     fin_mois = date(auj.year, auj.month, calendar.monthrange(auj.year, auj.month)[1])
-    rentrees = [r for r in reg if r["montant"] > 0 and r["compte"] in courants
+    rentrees = [r for r in reg if r["montant"] > 0 and r["pas"] == 1 and r["compte"] in courants
                 and r["prochain"] > auj.isoformat()]
     principale = max(rentrees, key=lambda r: r["montant"], default=None)
     horizon = date.fromisoformat(principale["prochain"]) if principale else fin_mois
@@ -431,7 +458,7 @@ def etat(db, mois=None, aujourdhui=None):
         alertes.append({"niveau": "grave", "titre": "Risque de découvert", "date": negatif[0],
                         "montant": creux[1], "type": "decouvert"})
     for r in reg:
-        if r["montant"] < 0 and r["cat"] != "Prêt" and -r["montant"] > -r["avant"] * 1.03 + 20:
+        if r["montant"] < 0 and r["cat"] != "Prêt" and -r["montant"] > -r["avant"] * 1.03 + 20 and (r["pas"] == 1 or (auj - date.fromisoformat(r["dernier"])).days <= 45):
             alertes.append({"niveau": "attention", "titre": f"{r['nom']} a augmenté", "type": "hausse",
                             "avant": -r["avant"], "montant": -r["montant"]})
     for o in ops:
@@ -542,9 +569,9 @@ def conseils(comptes, ess, trier, reg, solde):
         dort = solde - round(1.5 * ess["depenses"])
         if dort > 30000:
             res.append({"type": "dort", "montant": dort, "gain": round(dort * TAUX_LIVRET)})
-    abos = -sum(r["montant"] for r in reg if r["montant"] < 0 and r["cat"] == "Abonnements")
+    abos = -sum(r["montant"] / r["pas"] for r in reg if r["montant"] < 0 and r["cat"] == "Abonnements")
     if abos > 2000:
-        res.append({"type": "abos", "an": abos * 12, "n": sum(r["cat"] == "Abonnements" and r["montant"] < 0 for r in reg)})
+        res.append({"type": "abos", "an": round(abos * 12), "n": sum(r["cat"] == "Abonnements" and r["montant"] < 0 for r in reg)})
     return res
 
 
