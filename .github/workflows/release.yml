@@ -1,4 +1,4 @@
-# Publie en release, avec son AppImage, la version en haut de NOUVEAUTES.md, si elle ne l'est pas encore.
+# Publie en release, avec son AppImage, la version en haut de NOUVEAUTES.md, si elle ne l'est pas encore et si tous les tests passent.
 name: Release
 on:
   push:
@@ -7,7 +7,10 @@ permissions:
   contents: write
 concurrency: release
 jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
   release:
+    needs: tests  # un seul test en échec, et rien n'est publié
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}

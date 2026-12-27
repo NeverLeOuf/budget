@@ -10,7 +10,10 @@ Lancer : « Mon Budget » dans le menu, ou `./lancer`. Tests : `python3 tests.py
 |---|---|
 | `serveur.py` | Serveur local (127.0.0.1:8765), actions |
 | `plan.py` | Le plan : prochaine étape, livrets, matelas |
-| `analyse.py` | Catégories, flux, reste à vivre, alertes, objectifs |
+| `moteur/` | Les calculs : catégories, statistiques, prévisions, patrimoine, alertes. Ne recalcule que ce qui a changé |
+| `stockage/` | La base SQLite : connexions, migrations numérotées, suivi des changements |
+| `base.py` | Emplacement des données, réglages, ajout d'opérations sans doublon |
+| `fond.py` | Fil de fond : patrimoine du jour et petites écritures. Afficher une page n'écrit jamais |
 | `argent.py` | Montants en centimes exacts : lecture, arrondi, parts, conversion |
 | `devises.py` | Taux de change de la Banque centrale européenne, au jour de chaque opération |
 | `banque.py` | Comptes courants par Enable Banking, import CSV |
@@ -24,11 +27,14 @@ Lancer : « Mon Budget » dans le menu, ou `./lancer`. Tests : `python3 tests.py
 | `paquet/` | L'AppImage : `paquet/construire` la fabrique, `AppRun` l'installe et la lance |
 | `heberger` | Installe ou met à jour l'app sur ton serveur : `./heberger ubuntu@adresse` ; ajouter `sauver` pour rapporter une copie des données |
 | `web/` | Interface |
-| `NOUVEAUTES.md` | Versions : celle du haut est publiée en release, avec son AppImage, à chaque fusion (`.github/workflows/release.yml`) |
+| `ARCHITECTURE.md` | Comment tout s'assemble, et ce que vise la 2.0 |
+| `NOUVEAUTES.md` | Versions : celle du haut est publiée en release, avec son AppImage, à chaque fusion, si tous les tests passent (`.github/workflows/`) |
 
-Données : `~/.local/share/mon-budget/` (`budget.db` : tes comptes ; `marche.db` : cours et presse gardés un temps, supprimable).
+Données : `~/.local/share/mon-budget/` (`budget.db` : tes comptes, avec `budget.db-wal` et `budget.db-shm` à côté tant que l'app tourne ; `marche.db` : cours et presse gardés un temps, supprimable).
 
-Sauvegardes : une copie par jour dans `~/.local/share/mon-budget/sauvegardes/`, et une dans le dossier choisi dans Comptes, puis Sauvegarde (clé USB, autre disque ; évite un dossier synchronisé avec un service en ligne, qui enverrait tes données). Pour en restaurer une, quand l'app est arrêtée : `cp copie.db ~/.local/share/mon-budget/budget.db`. La clé Enable Banking n'y figure pas ; une copie venue du second dossier demande aussi d'associer de nouveau tes appareils.
+Sauvegardes : une copie par jour dans `~/.local/share/mon-budget/sauvegardes/`, et une dans le dossier choisi dans Comptes, puis Sauvegarde (clé USB, autre disque ; évite un dossier synchronisé avec un service en ligne, qui enverrait tes données). Avant chaque mise à jour du format de la base, une copie `avant-migration-….db` y est aussi posée.
 
-Ce qui sort du PC : les demandes à tes banques et à Enable Banking, et le nom ou symbole des titres consultés. Si un de tes comptes n'est pas en euros, l'app télécharge aussi le fichier public des taux de la Banque centrale européenne : le fichier entier, le même pour tout le monde, sans rien dire de tes comptes. Tes soldes et opérations ne partent que vers tes propres appareils associés, en HTTPS à travers Tailscale, et vers ton serveur si tu utilises `./heberger` (qui y copie aussi la clé de lecture Enable Banking). Si tu invites quelqu'un (Comptes, puis Appareils et partage), ses appareils reçoivent par le même chemin les soldes et opérations des seuls comptes que tu as cochés, jusqu'à ce que tu retires son accès. Si tu cliques sur « Demander à Claude » dans le tri, les libellés affichés sont envoyés à Claude, sans montant ni date.
+Pour en restaurer une, app fermée, depuis le dossier de l'app (`~/.local/share/mon-budget-app` avec l'AppImage) : `python3 sauvegarde.py` liste les copies, `python3 sauvegarde.py copie.db` remet celle-ci en place et garde la base d'avant de côté. Ne copie pas le fichier à la main : le journal `budget.db-wal` de l'ancienne base pourrait abîmer la nouvelle. La clé Enable Banking n'y figure pas ; une copie venue du second dossier demande aussi d'associer de nouveau tes appareils.
+
+Ce qui sort du PC : les demandes à tes banques et à Enable Banking. Dans Bourse et Actus : le nom ou symbole des titres consultés, suivis ou détenus, envoyé à Yahoo Finance pour les cours et à Google News pour la presse (Bing News si Google ne répond pas) ; des recherches Google News sur des sujets fixes, comme les livrets ; et la lecture des flux publics de BFM Business, du Monde, du Figaro et de la Banque centrale européenne. Si un de tes comptes n'est pas en euros, l'app télécharge aussi le fichier public des taux de la Banque centrale européenne : le fichier entier, le même pour tout le monde, sans rien dire de tes comptes. Tes soldes et opérations ne partent que vers tes propres appareils associés, en HTTPS à travers Tailscale, et vers ton serveur si tu utilises `./heberger` (qui y copie aussi la clé de lecture Enable Banking). Si tu invites quelqu'un (Comptes, puis Appareils et partage), ses appareils reçoivent par le même chemin les soldes et opérations des seuls comptes que tu as cochés, jusqu'à ce que tu retires son accès. Si tu cliques sur « Demander à Claude » dans le tri, les libellés affichés sont envoyés à Claude, sans montant ni date. Si tu demandes l'avis de Claude sur un titre, il reçoit les données publiques de ce titre (nom, cours, ratios, titres de presse), sans tes positions.
 À revoir : taux des livrets dans `plan.py` (prochaine révision le 1er février 2027, date `REVISION` à avancer) et prélèvements dans `web/outils.js`.

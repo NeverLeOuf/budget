@@ -83,17 +83,16 @@ def enregistrer(db, tables, voulues):
             except InvalidOperation:
                 continue
         db.executemany("INSERT OR REPLACE INTO changes VALUES(?,?,?)", l)
-    db.commit()
 
 
 _essai = {}
 
 
-def actualiser(db, verrou, telecharger, force=False):
+def actualiser(db, telecharger, force=False):
     """Complète les taux des devises de tes comptes. Ne demande rien si tout est en euros."""
-    with verrou:
-        voulues = {r[0] for r in db.execute("SELECT DISTINCT devise FROM comptes WHERE devise<>'EUR'")}
-        connus = dict(db.execute("SELECT devise, MAX(jour) FROM changes GROUP BY devise").fetchall())
+    with db.lecture() as l:
+        voulues = {r[0] for r in l.execute("SELECT DISTINCT devise FROM comptes WHERE devise<>'EUR'")}
+        connus = dict(l.execute("SELECT devise, MAX(jour) FROM changes GROUP BY devise").fetchall())
     ancien = (date.today() - timedelta(days=80)).isoformat()
     tout = {d for d in voulues if connus.get(d, "") < ancien}  # première fois, ou longue absence : l'historique complet
     # La BCE publie vers 16 h les jours ouvrés : inutile de redemander sans cesse.
@@ -102,6 +101,6 @@ def actualiser(db, verrou, telecharger, force=False):
         return False
     _essai[id(db)] = time.monotonic()
     tables = lire_zip(telecharger(ADRESSE + ".zip")) if tout else lire_xml(telecharger(ADRESSE + "-90d.xml"))
-    with verrou:
+    with db.ecriture():
         enregistrer(db, tables, voulues)
     return True

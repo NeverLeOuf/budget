@@ -5,15 +5,16 @@
 principal() {
   set -e
   local source="$APPDIR/app" app="$HOME/.local/share/mon-budget-app" f n
-  mkdir -p "$app/web"
+  mkdir -p "$app"
   # Seuls les fichiers changés sont copiés, avec l'heure du jour : c'est ce qui fait redémarrer un serveur déjà ouvert.
   while IFS= read -r f; do
     cmp -s "$source/$f" "$app/$f" && continue
+    mkdir -p "$app/${f%/*}"
     cp "$source/$f" "$app/.nouveau"
     mv "$app/.nouveau" "$app/$f"
   done < <(cd "$source" && find . -type f)
-  for f in "$app"/*.py "$app"/web/*; do
-    [ -e "$source/${f#"$app"/}" ] || rm -f "$f"  # retiré par la nouvelle version
+  for f in "$app"/*.py "$app"/{web,moteur,stockage}/*; do
+    [ -d "$f" ] || [ -e "$source/${f#"$app"/}" ] || rm -f "$f"  # retiré par la nouvelle version
   done
   # Le lancement en continu activé depuis une autre installation passe sur celle-ci.
   if systemctl --user is-enabled -q mon-budget 2>/dev/null \

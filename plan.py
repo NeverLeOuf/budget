@@ -5,11 +5,11 @@ Aucun produit précis n'est conseillé : ce sont des repères, calculés sur tes
 import re
 from datetime import date
 
-import analyse
+import moteur
 
 # nom, taux net, plafond de versement. Service-public, depuis le 1er août 2026 ; révision possible le 1er février 2027.
 LIVRETS = [("LEP", r"\bLEP\b|EPARGNE POPULAIRE", .025, 1000000), ("Livret Jeune", r"LIVRET JEUNE", .017, 160000),
-           ("Livret A", r"LIVRET A\b|LIVRET BLEU", analyse.TAUX_LIVRET_A, 2295000), ("LDDS", r"\bLDDS?\b|DEVELOPPEMENT DURABLE", .017, 1200000)]
+           ("Livret A", r"LIVRET A\b|LIVRET BLEU", moteur.TAUX_LIVRET_A, 2295000), ("LDDS", r"\bLDDS?\b|DEVELOPPEMENT DURABLE", .017, 1200000)]
 REVISION = date(2027, 2, 1)  # au-delà, l'app demande de vérifier les taux ci-dessus
 IMPOT = .314  # intérêts d'un livret bancaire ordinaire ; les livrets réglementés en sont exonérés
 CHER = .04  # au-delà, rembourser un prêt rapporte plus, sans risque, que n'importe quel livret
@@ -25,13 +25,13 @@ def livret(c, taux=None):
 
 
 def _livret(c):
-    t = analyse.simplifier(f"{c['nom']} {c.get('titre', '')}")
+    t = moteur.simplifier(f"{c['nom']} {c.get('titre', '')}")
     return next(((n, taux, plafond) for n, m, taux, plafond in LIVRETS if re.search(m, t)), None)
 
 
 def quinzaine(auj):
     """Un livret compte les intérêts par quinzaine : un dépôt travaille à partir du 1er ou du 16 suivant."""
-    return auj.replace(day=16) if auj.day < 16 else analyse.ajouter_mois(auj.replace(day=1))
+    return auj.replace(day=16) if auj.day < 16 else moteur.ajouter_mois(auj.replace(day=1))
 
 
 def ranger(comptes, dort, taux=None):
@@ -70,7 +70,7 @@ def etablir(comptes, ess, trier, objectifs, solde, reglages, auj=None):
     taux = [((c.get("details") or {}).get("taux"), c) for c in prets]
     chers = [{"nom": c["titre"], "taux": t, "reste": -c["solde"]} for t, c in taux if t is not None and t / 100 > CHER]
     flous = [c["titre"] for t, c in taux if t is None]
-    pea = [c["titre"] for c in comptes if c["type"] == "placement" and re.search(r"\bPEA\b", analyse.simplifier(f"{c['nom']} {c['titre']}"))]
+    pea = [c["titre"] for c in comptes if c["type"] == "placement" and re.search(r"\bPEA\b", moteur.simplifier(f"{c['nom']} {c['titre']}"))]
     e = [{"cle": "equilibre", "ok": marge > 0, "marge": marge, "mois": ess["mois"]},
          {"cle": "avance", "ok": epargne >= dep, "a": epargne, "sur": dep},
          {"cle": "dettes", "ok": not chers and not flous, "chers": chers, "flous": flous, "doux": len(prets) - len(chers) - len(flous)},

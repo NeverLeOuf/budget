@@ -12,8 +12,9 @@ echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $tmp/lan
 
 d="$tmp/image"
 mkdir -p "$d/app"
-cp -r ./*.py lancer web NOUVEAUTES.md "$d/app/"
-rm "$d/app/tests.py"
+cp -r ./*.py lancer web moteur stockage NOUVEAUTES.md "$d/app/"
+rm "$d/app"/tests*.py
+find "$d/app" -name __pycache__ -prune -exec rm -r {} +
 sed 's|%h/Projets/budget|%h/.local/share/mon-budget-app|' mon-budget.service > "$d/app/mon-budget.service"
 install -m 755 paquet/AppRun "$d/AppRun"
 { cat paquet/mon-budget.desktop; echo "X-AppImage-Version=$version"; } > "$d/mon-budget.desktop"
