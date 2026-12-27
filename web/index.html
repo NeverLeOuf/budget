@@ -6,6 +6,55 @@
 <meta name="theme-color" content="#f7f8f9" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#0e1116" media="(prefers-color-scheme:dark)">
 <meta name="apple-mobile-web-app-title" content="Mon Budget"><meta name="referrer" content="no-referrer">
 <link rel="icon" href="/icone.svg"><link rel="apple-touch-icon" href="/icone-180.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="stylesheet" href="/style.css">
+<!-- Tous les modules d'un coup : sans cela, le navigateur les découvrirait un étage après l'autre. -->
+<link rel="modulepreload" href="/js/app.js">
+<link rel="modulepreload" href="/js/composants/aires.js">
+<link rel="modulepreload" href="/js/composants/barres.js">
+<link rel="modulepreload" href="/js/composants/base.js">
+<link rel="modulepreload" href="/js/composants/comptes.js">
+<link rel="modulepreload" href="/js/composants/courbes.js">
+<link rel="modulepreload" href="/js/composants/figure.js">
+<link rel="modulepreload" href="/js/composants/icones.js">
+<link rel="modulepreload" href="/js/composants/limites.js">
+<link rel="modulepreload" href="/js/composants/message.js">
+<link rel="modulepreload" href="/js/composants/mini.js">
+<link rel="modulepreload" href="/js/composants/recherche-titre.js">
+<link rel="modulepreload" href="/js/composants/rythme.js">
+<link rel="modulepreload" href="/js/composants/sankey.js">
+<link rel="modulepreload" href="/js/composants/simulateur.js">
+<link rel="modulepreload" href="/js/composants/trace.js">
+<link rel="modulepreload" href="/js/noyau/animation.js">
+<link rel="modulepreload" href="/js/noyau/api.js">
+<link rel="modulepreload" href="/js/noyau/dom.js">
+<link rel="modulepreload" href="/js/noyau/etat.js">
+<link rel="modulepreload" href="/js/noyau/format.js">
+<link rel="modulepreload" href="/js/noyau/navigation.js">
+<link rel="modulepreload" href="/js/noyau/rendu.js">
+<link rel="modulepreload" href="/js/noyau/reserve.js">
+<link rel="modulepreload" href="/js/pages/accueil.js">
+<link rel="modulepreload" href="/js/pages/actus.js">
+<link rel="modulepreload" href="/js/pages/associer.js">
+<link rel="modulepreload" href="/js/pages/bilan.js">
+<link rel="modulepreload" href="/js/pages/bourse.js">
+<link rel="modulepreload" href="/js/pages/budget.js">
+<link rel="modulepreload" href="/js/pages/comptes.js">
+<link rel="modulepreload" href="/js/pages/comptes/appareils.js">
+<link rel="modulepreload" href="/js/pages/comptes/banques.js">
+<link rel="modulepreload" href="/js/pages/comptes/sauvegarde.js">
+<link rel="modulepreload" href="/js/pages/flux.js">
+<link rel="modulepreload" href="/js/pages/operations.js">
+<link rel="modulepreload" href="/js/pages/outils.js">
+<link rel="modulepreload" href="/js/pages/outils/achat.js">
+<link rel="modulepreload" href="/js/pages/outils/partage.js">
+<link rel="modulepreload" href="/js/pages/outils/simulateurs.js">
+<link rel="modulepreload" href="/js/pages/palette.js">
+<link rel="modulepreload" href="/js/pages/patrimoine.js">
+<link rel="modulepreload" href="/js/pages/plan.js">
+<link rel="modulepreload" href="/js/pages/projection.js">
+<link rel="modulepreload" href="/js/pages/reguliers.js">
+<link rel="modulepreload" href="/js/pages/titre.js">
+<link rel="modulepreload" href="/js/pages/trier.js">
+<script type="module" src="/js/app.js"></script>
 </head>
 <body>
 <header>
@@ -36,7 +85,5 @@
 <div id="message" role="status" hidden></div>
 <div id="bulle" hidden></div>
 <dialog id="palette" aria-label="Recherche"></dialog>
-<script src="/socle.js"></script><script src="/graphes.js"></script><script src="/argent.js"></script>
-<script src="/bourse.js"></script><script src="/outils.js"></script><script src="/plan.js"></script><script src="/patrimoine.js"></script><script src="/app.js"></script>
 </body>
 </html>

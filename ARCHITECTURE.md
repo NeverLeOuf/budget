@@ -26,15 +26,15 @@ sources/                 ✓ tout ce qui vient d'Internet
   reseau.py, reserve.py  ✓   rythme des demandes ; derniers cours connus, avec leur date
   banques/               ✓   enable_banking.py, navigateur.py (DevTools) et un fichier par site, releve_csv.py
   marches/               ✓   yahoo.py, presse.py, bce.py
-web/                     chantiers 3 et 4
-  index.html, sw.js
-  js/                      modules ES natifs
-    app.js                   démarrage et routes
-    noyau/                   api.js, etat.js, rendu.js (mise à jour ciblée), format.js
-    composants/              montant.js, courbe.js, liste.js, feuille.js
-    pages/                   accueil.js, operations.js, budget.js, patrimoine.js, plus.js
-  css/                     jetons.css, base.css, composants.css, themes.css
-tests/                   chantier 5 : un fichier par dossier, plus l'interface dans un navigateur
+web/
+  index.html, sw.js      ✓ liste des modules à charger d'avance ; copie gardée hors connexion
+  js/                    ✓ modules ES natifs, servis tels quels
+    app.js               ✓   démarrage, raccourcis, table des pages
+    noyau/               ✓   etat.js, rendu.js (mise à jour ciblée), animation.js, api.js, navigation.js, format.js
+    composants/          ✓   courbes, barres, listes de comptes, fenêtres, messages
+    pages/               ✓   un fichier par page
+  css/                     chantier 4 : jetons.css, base.css, composants.css, themes.css
+tests*.py                ✓ un fichier par partie, dont l'interface dans un vrai navigateur (tests_interface.py)
 ```
 
 ## Comment une modification se propage
@@ -47,12 +47,20 @@ tests/                   chantier 5 : un fichier par dossier, plus l'interface d
 
 Si un autre programme écrit dans la base, `PRAGMA data_version` le révèle et tout est relu.
 
+## Comment une page se met à jour
+
+1. Une page est une liste de blocs : `bloc(cle, rendre)`. Pendant qu'un bloc se dessine, `noyau/rendu.js` note ce qu'il lit : une partie de l'état `E`, un choix d'écran `vue`, une lecture gardée.
+2. Au changement suivant, seuls les blocs qui ont lu une valeur changée sont refaits. Les autres gardent leurs éléments, leur défilement et leur saisie en cours.
+3. Un montant (`montant`), une jauge (`jauge`) ou une courbe (`figure`) part de sa valeur affichée et glisse vers la nouvelle. Rien ne bouge si le système demande moins d'animations, ni en mode discret.
+
+Deux règles en découlent. Lire `E` et `vue` dans le bloc, jamais avant : une valeur lue dehors ne le ferait pas refaire. Déclarer un nouveau module dans `index.html` et `sw.js` ; un test le vérifie.
+
 ## Brancher une source
 
 Une source ne touche jamais à la base : elle rend ce qu'elle a lu, ou lève une erreur du contrat. Le genre de l'erreur décide de la suite : une fenêtre fermée ou une limite de demandes ne compte pas comme une panne, un site qui a changé de forme est signalé tout de suite, un réseau muet après une journée.
 
 - **Un agrégateur (Powens, Bridge)** : écrire une classe `Agregateur` (six méthodes), l'ajouter à `AGREGATEURS`, et changer `PAR_DEFAUT` pour les nouvelles connexions. Chaque accès garde le nom du service qui l'a ouvert : les banques déjà connectées continuent avec le leur. À écrire à ce moment-là, car cela dépend des identifiants du service choisi : reconnaître un compte déjà connu quand sa banque passe d'un service à l'autre, sinon il apparaîtrait deux fois.
-- **Une banque lue dans son site** : un `SiteBancaire` avec son script, ajouté à `SITES`, et son bouton dans `web/app.js`.
+- **Une banque lue dans son site** : un `SiteBancaire` avec son script, ajouté à `SITES`, et son bouton dans `web/js/pages/comptes/banques.js`.
 - **Des cours de secours** : une classe `Marche` ajoutée à `Cours(Yahoo(), …)`. Elle sert dès que la précédente échoue.
 
 ## Vers plusieurs utilisateurs
