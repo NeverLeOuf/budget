@@ -19,11 +19,13 @@ moteur/                  ✓ calculs purs, sans réseau ni écriture
   previsions.py          ✓   paiements réguliers, solde à trois mois
   patrimoine.py          ✓   comptes, historique, objectifs
   etat.py                ✓   alertes, conseils, reste à vivre
-sources/                 chantier 2 : tout ce qui vient d'Internet
-  contrat.py               ce que doit fournir une banque ou une source de cours
-  sante.py                 dernier succès, échecs, alerte ; une lecture douteuse ne remplace jamais un solde
-  banques/                 enable_banking.py, navigateur.py (BoursoBank, Fortuneo, SG), csv.py
-  marches/                 yahoo.py, presse.py, bce.py
+sources/                 ✓ tout ce qui vient d'Internet
+  contrat.py             ✓   ce que doit fournir une banque ou une source de cours, et les sortes d'échec
+  releve.py              ✓   contrôle puis enregistre : une lecture douteuse ne remplace jamais un solde
+  sante.py               ✓   dernier succès, échecs de suite, alertes
+  reseau.py, reserve.py  ✓   rythme des demandes ; derniers cours connus, avec leur date
+  banques/               ✓   enable_banking.py, navigateur.py (DevTools) et un fichier par site, releve_csv.py
+  marches/               ✓   yahoo.py, presse.py, bce.py
 web/                     chantiers 3 et 4
   index.html, sw.js
   js/                      modules ES natifs
@@ -44,6 +46,14 @@ tests/                   chantier 5 : un fichier par dossier, plus l'interface d
 5. Les pages additionnent des totaux de mois. Rien de publié n'est modifié ensuite : pas de verrou pendant l'affichage.
 
 Si un autre programme écrit dans la base, `PRAGMA data_version` le révèle et tout est relu.
+
+## Brancher une source
+
+Une source ne touche jamais à la base : elle rend ce qu'elle a lu, ou lève une erreur du contrat. Le genre de l'erreur décide de la suite : une fenêtre fermée ou une limite de demandes ne compte pas comme une panne, un site qui a changé de forme est signalé tout de suite, un réseau muet après une journée.
+
+- **Un agrégateur (Powens, Bridge)** : écrire une classe `Agregateur` (six méthodes), l'ajouter à `AGREGATEURS`, et changer `PAR_DEFAUT` pour les nouvelles connexions. Chaque accès garde le nom du service qui l'a ouvert : les banques déjà connectées continuent avec le leur. À écrire à ce moment-là, car cela dépend des identifiants du service choisi : reconnaître un compte déjà connu quand sa banque passe d'un service à l'autre, sinon il apparaîtrait deux fois.
+- **Une banque lue dans son site** : un `SiteBancaire` avec son script, ajouté à `SITES`, et son bouton dans `web/app.js`.
+- **Des cours de secours** : une classe `Marche` ajoutée à `Cours(Yahoo(), …)`. Elle sert dès que la précédente échoue.
 
 ## Vers plusieurs utilisateurs
 

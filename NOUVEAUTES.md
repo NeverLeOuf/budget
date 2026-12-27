@@ -2,6 +2,24 @@
 
 La section du haut est publiée en release à chaque fusion dans `main`, si sa version ne l'est pas encore.
 
+## 1.5.0
+
+Deuxième étape vers la 2.0 : les banques, la Bourse et la presse. Une panne chez l'une d'elles n'abîme plus tes chiffres, et l'app te le dit.
+
+### Nouveautés
+
+- **Lecture vérifiée** : si une banque renvoie une page vide, un montant cent fois trop grand ou un livret tombé à zéro, l'app garde ton dernier solde. Quand c'est peut-être vrai, elle te montre les deux montants et te laisse choisir.
+- **État des connexions** : dans Comptes, Banques et import, chaque source indique sa dernière lecture réussie et ce qui ne va pas.
+- **Alertes** : l'accueil te prévient quand le site d'une banque a changé, quand un accès est à renouveler ou quand une source ne répond plus depuis une journée.
+- **Cours en panne** : si Yahoo Finance ne répond pas, tes titres gardent leurs derniers cours, avec leur date. Ton patrimoine conserve sa dernière valeur complète.
+
+### Corrections
+
+- **Prêt saisi à la main** : la lecture suivante effaçait le montant quand la banque ne le donnait pas.
+- **Compte disparu** : un compte que la banque ne montre plus est signalé, et garde son solde.
+- **App hébergée injoignable** : les soldes déjà enregistrés sur le PC ne sont plus annoncés comme perdus.
+- **Attente** : quand un site ne répond plus, l'app arrête d'insister pendant une minute au lieu de ralentir chaque page.
+
 ## 1.4.0
 
 Première étape vers la 2.0 : la base de données et le moteur de calcul. L'interface ne change pas.

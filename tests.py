@@ -1,13 +1,21 @@
 """python3 tests.py : vérifie les calculs, l'import, la synchro simulée et la sécurité."""
 import json, os, shutil, subprocess, tempfile, threading, time, unittest, urllib.error, urllib.request
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 
 os.environ["BUDGET_DONNEES"] = tempfile.mkdtemp()
 os.environ["BUDGET_PORT"] = "8799"
-import argent, banque, base, bourse, demo, devises, fenetre, fond, moteur, sauvegarde, serveur
+import argent, base, bourse, demo, devises, fond, moteur, sauvegarde, serveur
+from sources import releve
+from sources.banques import SITES, enable_banking, navigateur
+from sources.banques.enable_banking import EnableBanking
+from sources.banques.releve_csv import lire_csv
+from sources.contrat import Erreur, Limite
+from sources.marches import bce, presse
 from moteur import previsions
 from tests_moteur import Connexions, Incremental, Migrations
+from tests_sources import Banques, Marches, Sante
 
 AUJ = date(2026, 12, 23)
 
@@ -15,17 +23,17 @@ AUJ = date(2026, 12, 23)
 class Tests(unittest.TestCase):
     def test_montants(self):
         for t, c in {"1 234,56": 123456, "-12,30 €": -1230, "1.234,56": 123456, "1,234.56": 123456, "\u202f1\u202f200,00": 120000, "19.99": 1999}.items():
-            self.assertEqual(banque.centimes(t), c, t)
+            self.assertEqual(argent.centimes(t), c, t)
 
     def test_csv(self):
         sg = 'Compte;123\nSolde;100\n\nDate de l\'opération;Libellé;Détail de l\'écriture;Montant de l\'opération;Devise\n12/12/2026;CARTE;CARTE X1 LIDL;-12,50;EUR\n'.encode("cp1252")
-        self.assertEqual(banque.lire_csv(sg), ([("2026-12-12", "CARTE X1 LIDL", -1250)], 0, "EUR"))
+        self.assertEqual(lire_csv(sg), ([("2026-12-12", "CARTE X1 LIDL", -1250)], 0, "EUR"))
         bourso = 'dateOp;dateVal;label;category;categoryParent;supplierFound;amount;comment;accountNum\n2026-12-01;2026-12-01;"VIR; TEST";x;y;z;1 200,00;;1\n'.encode()
-        self.assertEqual(banque.lire_csv(bourso)[0], [("2026-12-01", "VIR; TEST", 120000)])
+        self.assertEqual(lire_csv(bourso)[0], [("2026-12-01", "VIR; TEST", 120000)])
         fort = 'Date opération;Date valeur;libellé;Débit;Crédit;\n01/12/2026;01/12/2026;EDF;-40,00;;\n02/12/2026;02/12/2026;PAIE;;900,00;\nTotal;;;;;\n'.encode()
-        self.assertEqual(banque.lire_csv(fort), ([("2026-12-01", "EDF", -4000), ("2026-12-02", "PAIE", 90000)], 1, None))
-        with self.assertRaises(banque.Erreur):
-            banque.lire_csv(b"bonjour;rien\n1;2\n")
+        self.assertEqual(lire_csv(fort), ([("2026-12-01", "EDF", -4000), ("2026-12-02", "PAIE", 90000)], 1, None))
+        with self.assertRaises(Erreur):
+            lire_csv(b"bonjour;rien\n1;2\n")
 
     def test_doublons(self):
         db = base.ouvrir(":memory:")
@@ -63,7 +71,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(base.ajouter_operations(db, "a", [("2026-12-20", "CARTE LECLERC", -8640)], "2026-12-10"), 1)  # ni n'avale un autre achat
         serveur.action("operation-supprimer", db, {"id": 1, "remettre": True})
         self.assertEqual(len(moteur.charger(db)), 2)
-        with self.assertRaises(banque.Erreur):
+        with self.assertRaises(Erreur):
             serveur.action("operation-supprimer", db, {"id": 99})
 
     def test_virement_recu(self):
@@ -107,7 +115,7 @@ class Tests(unittest.TestCase):
                 self.assertEqual(copie.stat().st_mode & 0o777, 0o600)
                 self.assertEqual(sqlite3.connect(copie).execute("SELECT nom FROM comptes").fetchall(), [("A",)])
                 for mauvais in (str(t / "absent"), "relatif", str(base.DOSSIER)):
-                    with self.assertRaises(banque.Erreur):
+                    with self.assertRaises(Erreur):
                         sauvegarde.choisir(db, mauvais)
                 cle = t / "cle"
                 cle.mkdir()
@@ -161,44 +169,44 @@ class Tests(unittest.TestCase):
         self.assertFalse(moteur.etat(base.ouvrir(":memory:"))["vie"]["possible"])
 
     def test_retour(self):
-        self.assertEqual(banque.lire_retour("https://localhost/retour?state=s&code=c", "s"), "c")
+        self.assertEqual(enable_banking.lire_retour("https://localhost/retour?state=s&code=c", "s"), "c")
         for a, s in (("https://localhost/retour?state=x&code=c", "s"), ("https://localhost/retour?state=&code=c", ""), ("https://localhost/", "s")):
-            with self.assertRaises(banque.Erreur):
-                banque.lire_retour(a, s)
+            with self.assertRaises(Erreur):
+                enable_banking.lire_retour(a, s)
 
     def test_synchro_simulee(self):
         pem = subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"], capture_output=True, text=True).stdout
         db = base.ouvrir()
         app = "12345678-1234-1234-1234-123456789012"
         with db.ecriture():
-            banque.enregistrer_cle(db, app, pem)
-        self.assertEqual(banque._cle().stat().st_mode & 0o777, 0o600)
+            EnableBanking.configurer(db, {"app_id": app, "pem": pem})
+        self.assertEqual(EnableBanking.fichier_cle().stat().st_mode & 0o777, 0o600)
         # La signature du jeton est vérifiée avec la clé publique.
-        corps, sig = banque.jeton(app, banque._cle()).rsplit(".", 1)
+        corps, sig = enable_banking.jeton(app, EnableBanking.fichier_cle()).rsplit(".", 1)
         import base64
         d = Path(os.environ["BUDGET_DONNEES"])
         (d / "sig").write_bytes(base64.urlsafe_b64decode(sig + "=" * (-len(sig) % 4)))
-        subprocess.run(["openssl", "pkey", "-in", banque._cle(), "-pubout", "-out", d / "pub"], check=True)
+        subprocess.run(["openssl", "pkey", "-in", EnableBanking.fichier_cle(), "-pubout", "-out", d / "pub"], check=True)
         self.assertEqual(subprocess.run(["openssl", "dgst", "-sha256", "-verify", d / "pub", "-signature", d / "sig"], input=corps.encode(), capture_output=True).returncode, 0)
 
         def op(j, m, sens, texte, statut="BOOK"):
             return {"booking_date": j, "status": statut, "credit_debit_indicator": sens, "remittance_information": [texte], "transaction_amount": {"currency": "XXX", "amount": m}}
-        def faux(app_id, methode, chemin, corps=None, **p):
+        def faux(self, methode, chemin, corps=None, **p):
             if "uid-ko" in chemin:
-                raise banque.Erreur(banque.MESSAGES["ASPSP_RATE_LIMIT_EXCEEDED"])
+                raise Limite(enable_banking.MESSAGES["ASPSP_RATE_LIMIT_EXCEEDED"])
             if chemin.endswith("balances"):
                 return {"balances": [{"balance_type": "CLAV", "balance_amount": {"amount": "900"}}, {"balance_type": "CLBD", "balance_amount": {"amount": "500.10"}}]}
             if not p.get("continuation_key"):
                 return {"transactions": [op("2026-12-01", "12.50", "DBIT", "LIDL"), op("2026-12-22", "9", "DBIT", "EN ATTENTE", "PDNG")], "continuation_key": "p2"}
             return {"transactions": [op("2026-12-02", "100", "CRDT", "VIR")]}
-        vrai, banque.appeler = banque.appeler, faux
+        vrai, EnableBanking.appeler = EnableBanking.appeler, faux
         try:
             for uid in ("uid-1", "uid-2"):  # la reconnexion change l'uid mais pas le compte
-                with db.ecriture(): banque.enregistrer_session(db, {"session_id": "s" + uid, "accounts": [{"uid": uid, "identification_hash": "h", "name": "X", "cash_account_type": "CACC"}, {"uid": "uid-ko", "identification_hash": "k"}, {"uid": "uid-c", "identification_hash": "c", "cash_account_type": "CARD"}]}, "Banque", "2027-03-01")
-                bilan = banque.synchroniser(db)
+                with db.ecriture(): releve.enregistrer_session(db, "enable_banking", EnableBanking.session({"session_id": "s" + uid, "accounts": [{"uid": uid, "identification_hash": "h", "name": "X", "cash_account_type": "CACC"}, {"uid": "uid-ko", "identification_hash": "k"}, {"uid": "uid-c", "identification_hash": "c", "cash_account_type": "CARD"}]}, "2027-03-01"), "Banque")
+                bilan = releve.synchroniser(db)
                 self.assertIn("6 heures", bilan[1]["erreur"])
         finally:
-            banque.appeler = vrai
+            EnableBanking.appeler = vrai
         self.assertEqual([tuple(r) for r in db.execute("SELECT date,montant FROM operations ORDER BY date")], [("2026-12-01", -1250), ("2026-12-02", 10000)])
         self.assertEqual(db.execute("SELECT solde FROM comptes WHERE id='eb:h'").fetchone()[0], 50010)
         self.assertEqual(db.execute("SELECT count(*) FROM comptes").fetchone()[0], 2)
@@ -225,21 +233,21 @@ class Tests(unittest.TestCase):
                 self.end_headers(); self.wfile.write(c)
         s = ThreadingHTTPServer(("127.0.0.1", 0), Banque)
         threading.Thread(target=s.serve_forever, daemon=True).start()
-        fenetre.SITES["test"] = {**fenetre.SITES["bourso"], "origine": f"http://127.0.0.1:{s.server_port}"}
+        faux = replace(SITES["bourso"], origine=f"http://127.0.0.1:{s.server_port}")
         try:
-            lus = fenetre.relever("test", ("--headless=new", "--disable-gpu", "--password-store=basic"), 40)
+            lus = faux.relever(("--headless=new", "--disable-gpu", "--password-store=basic"), 40)
         finally:
-            s.shutdown(); del fenetre.SITES["test"]
+            s.shutdown()
         self.assertEqual([(c["nom"], c["type"], c["solde"]) for c in lus], [("LEP", "epargne", 123456), ("Prêt", "pret", -50000)])
         self.assertEqual(demandes.count("/dashboard/liste-comptes"), 1)
         db = base.ouvrir(":memory:")
         db.execute("INSERT INTO comptes(id,nom,banque,type,solde,source) VALUES('manuel:1','lep','','epargne',5,'manuel')")
         for _ in range(2):
-            fenetre.enregistrer(db, "bourso", lus, "2026-12-24")
+            releve.enregistrer_site(db, SITES["bourso"], lus, "2026-12-24")
         self.assertEqual([tuple(r) for r in db.execute("SELECT id,solde,source FROM comptes ORDER BY id")],
                          [("web:bourso:b", 123456, "web"), ("web:bourso:d", -50000, "web")])
-        with self.assertRaises(banque.Erreur):
-            fenetre.interpreter(fenetre.SITES["bourso"], [{"banque": "", "nom": "LEP", "id": "b", "type": "epargne", "solde": "****"}])
+        with self.assertRaises(Erreur):
+            SITES["bourso"].interpreter([{"banque": "", "nom": "LEP", "id": "b", "type": "epargne", "solde": "****"}])
 
     def test_fortuneo(self):
         """Fausse banque : mot de passe, attente de validation (401), puis liste envoyée en morceaux depuis un autre domaine."""
@@ -269,15 +277,15 @@ class Tests(unittest.TestCase):
         s = ThreadingHTTPServer(("127.0.0.1", 0), Banque); s2 = ThreadingHTTPServer(("127.0.0.1", 0), Banque)
         for x in (s, s2): threading.Thread(target=x.serve_forever, daemon=True).start()
         o, api = f"http://127.0.0.1:{s.server_port}", f"http://localhost:{s2.server_port}"
-        fenetre.SITES["test2"] = {**fenetre.SITES["fortuneo"], "origine": o}
+        faux = replace(SITES["fortuneo"], origine=o)
         recus, vrai = [], os.read
         def espion(f, n):
             r = vrai(f, n); recus.append(r); return r
-        fenetre.os.read = espion
+        navigateur.os.read = espion
         try:
-            lus = fenetre.relever("test2", ("--headless=new", "--disable-gpu", "--password-store=basic"), 45)
+            lus = faux.relever(("--headless=new", "--disable-gpu", "--password-store=basic"), 45)
         finally:
-            fenetre.os.read = vrai; s.shutdown(); s2.shutdown(); del fenetre.SITES["test2"]
+            navigateur.os.read = vrai; s.shutdown(); s2.shutdown()
         for secret in (b"MOT-DE-PASSE", b"JETON-SECRET", b"NOM-DU-TITULAIRE"):
             self.assertFalse(secret in b"".join(recus), secret)
         self.assertEqual([(d[0], d[1]) for d in demandes], [("/account-items-bff/graphql", "cle-publique")] * 2)
@@ -320,10 +328,10 @@ class Tests(unittest.TestCase):
             a, b = bourse.arguments({"prix": 1}, vide, {"per": per}, 0, None, "", None)
             self.assertEqual((len(a), len(b)), (pour, contre))
         for faux in ("../x", "A B", "", "a?b=1"):
-            self.assertRaises(banque.Erreur, bourse.verifier, faux)
+            self.assertRaises(Erreur, bourse.verifier, faux)
         rss = b"<rss><channel><item><title>T - Source</title><link>https://x.fr/a</link><pubDate>Wed, 23 Dec 2026 10:00:00 GMT</pubDate><source>Source</source></item><item><title>P</title><link>javascript:alert(1)</link><pubDate>Wed, 23 Dec 2026 10:00:00 GMT</pubDate></item></channel></rss>"
-        self.assertEqual([(a["titre"], a["lien"]) for a in bourse.lire_rss(rss)], [("T", "https://x.fr/a")])
-        self.assertRaises(banque.Erreur, bourse.lire_rss, b"<!DOCTYPE x [<!ENTITY a 'b'>]><rss/>")
+        self.assertEqual([(a["titre"], a["lien"]) for a in presse.lire_rss(rss)], [("T", "https://x.fr/a")])
+        self.assertRaises(Erreur, presse.lire_rss, b"<!DOCTYPE x [<!ENTITY a 'b'>]><rss/>")
 
     def test_sg(self):
         """Fausse SG : écran de connexion, puis liste JSON lue une seule fois la page ouverte."""
@@ -343,15 +351,15 @@ class Tests(unittest.TestCase):
                 else: c, g = b"<input id=user_id><script>setTimeout(()=>{location='/entre'},5000)</script>", "text/html"
                 self.send_response(200); self.send_header("Content-Type", g); self.send_header("Content-Length", str(len(c))); self.end_headers(); self.wfile.write(c)
         s = ThreadingHTTPServer(("127.0.0.1", 0), SG); threading.Thread(target=s.serve_forever, daemon=True).start()
-        fenetre.SITES["test3"] = {**fenetre.SITES["sg"], "origine": f"http://127.0.0.1:{s.server_port}"}
+        faux = replace(SITES["sg"], origine=f"http://127.0.0.1:{s.server_port}")
         try:
-            lus = fenetre.relever("test3", ("--headless=new", "--disable-gpu", "--password-store=basic"), 40)
+            lus = faux.relever(("--headless=new", "--disable-gpu", "--password-store=basic"), 40)
         finally:
-            s.shutdown(); del fenetre.SITES["test3"]
+            s.shutdown()
         self.assertEqual(demandes, [True], "rien ne doit être demandé avant la connexion, et une seule fois après")
         self.assertEqual([(c["nom"], c["type"], c["solde"]) for c in lus], [("Livret A", "epargne", 123456), ("Livret Jeune", "epargne", 1010), ("Prêt étudiant", "pret", -432109), ("Prêt sans détail", "pret", None)])
         self.assertEqual(lus[2]["details"], {"initial": 600000, "mensualite": 10150, "taux": 1.05, "prochaine": "2027-01-05", "fin": "2030-09-05"})
-        db = base.ouvrir(":memory:"); fenetre.enregistrer(db, "sg", lus, "2026-12-24"); fenetre.enregistrer(db, "sg", lus, "2026-12-24")
+        db = base.ouvrir(":memory:"); releve.enregistrer_site(db, SITES["sg"], lus, "2026-12-24"); releve.enregistrer_site(db, SITES["sg"], lus, "2026-12-24")
         c = moteur.etat(db, aujourdhui=date(2026, 12, 24)); self.assertEqual((len(c["comptes"]), c["patrimoine"]["pret"]), (4, -432109))
 
     def test_serveur(self):
@@ -478,7 +486,7 @@ class Tests(unittest.TestCase):
             r = c.getresponse(); t = r.read().decode(); c.close(); return r.status, t, (r.getheader("Set-Cookie") or "").split(";")[0]
         try:
             for faux in ({"comptes": [], "personne": "Alex"}, {"comptes": ["inconnu"], "personne": "Alex"}, {"comptes": ["joint"], "personne": " "}):
-                with self.assertRaises(banque.Erreur): serveur.action("code", db, dict(faux))
+                with self.assertRaises(Erreur): serveur.action("code", db, dict(faux))
             invitation = serveur.action("code", db, {"comptes": ["joint"], "personne": "Alex"})["code"]
             k = code("associer", {"code": invitation, "nom": "iPhone"})[2]
             for u in ("etat?mode=reel", "etat?mode=demo", "etat", "flux?mode=reel&periode=12", "annee?mode=reel", "operations?mode=reel", "operations?mode=reel&q=bijoutier", "export?mode=reel"):
@@ -523,30 +531,30 @@ class Tests(unittest.TestCase):
         self.assertEqual((e["patrimoine"]["total"], e["total"]), (110000, 2000))  # le 20, le dernier taux a 19 jours : trop vieux
         self.assertEqual([a["devise"] for a in e["alertes"] if a["type"] == "change"], ["CHF"])
         self.assertEqual(sorted(o["cat"] for o in e["operations"]), ["Courses", "Virement interne", "Virement interne"])  # 99,09 € reçus pour 100 € envoyés
-        with self.assertRaises(banque.Erreur):
-            banque.lire_csv(b"Date,Description,Amount,Currency\n2026-12-01,A,-10.00,EUR\n2026-12-02,B,-10.00,USD\n")
+        with self.assertRaises(Erreur):
+            lire_csv(b"Date,Description,Amount,Currency\n2026-12-01,A,-10.00,EUR\n2026-12-02,B,-10.00,USD\n")
         xml = b'<Cube><Cube time="2026-12-24"><Cube currency="USD" rate="1.0695"/></Cube><Cube time="2026-12-23"><Cube currency="USD" rate="1.07"/></Cube></Cube>'
-        self.assertEqual(devises.lire_xml(xml), {"USD": [("2026-12-24", "1.0695"), ("2026-12-23", "1.07")]})
+        self.assertEqual(bce.lire_xml(xml), {"USD": [("2026-12-24", "1.0695"), ("2026-12-23", "1.07")]})
         import io, zipfile
         z = io.BytesIO()
         with zipfile.ZipFile(z, "w") as f:
             f.writestr("h.csv", "Date,USD,CHF,\n2026-12-23,1.07,N/A,\n2026-12-22,1.06,0.93,\n")
         demandes = []
-        self.assertTrue(devises.actualiser(db, lambda u: demandes.append(u) or z.getvalue(), force=True))
+        self.assertTrue(bce.actualiser(db, lambda u: demandes.append(u) or z.getvalue(), force=True))
         self.assertTrue(demandes[0].endswith(".zip"))
         self.assertEqual(db.execute("SELECT jour, taux FROM changes WHERE devise='CHF'").fetchall()[0][:], ("2026-12-22", "0.93"))
         self.assertEqual(next(c["solde"] for c in moteur.etat(db, "2026-12", AUJ)["comptes"] if c["id"] == "x"), 5376)
-        self.assertFalse(devises.actualiser(base.ouvrir(":memory:"), None))  # tout en euros : aucune demande
+        self.assertFalse(bce.actualiser(base.ouvrir(":memory:"), None))  # tout en euros : aucune demande
 
     def test_synchro_devise(self):
         t = lambda d, m: {"booking_date": "2026-12-01", "credit_debit_indicator": "DBIT", "transaction_amount": {"currency": d, "amount": m}}
-        def faux(app_id, methode, chemin, corps=None, **p):
+        def faux(self, methode, chemin, corps=None, **p):
             return {"balances": [{"balance_type": "CLBD", "balance_amount": {"amount": "500.10", "currency": "USD"}}]} if chemin.endswith("balances") else {"transactions": [t("USD", "10"), t("XXX", "5"), t("EUR", "3")]}
-        vrai, banque.appeler = banque.appeler, faux
+        vrai, EnableBanking.appeler = EnableBanking.appeler, faux
         try:
-            solde, devise, ops, _, ecartees = banque.telecharger("a", "u", "2026-12-01", "EUR")
+            solde, devise, ops, _, ecartees = EnableBanking("a", None).lire("u", "2026-12-01", "EUR")
         finally:
-            banque.appeler = vrai
+            EnableBanking.appeler = vrai
         self.assertEqual((solde, devise, [o[2] for o in ops], ecartees), (50010, "USD", [-1000, -500], 1))
 
     def test_ancienne_base(self):
@@ -624,7 +632,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(moteur.chercher(db, "60,00", aujourdhui=AUJ)["n"], 1)
         self.assertEqual([o["id"] for o in moteur.remboursables(db, 3)], [2, 1])
         self.assertEqual(moteur.remboursables(db, 1), [])
-        with self.assertRaises(banque.Erreur): serveur.rembourser(db, {"id": 3, "depense": 4})
+        with self.assertRaises(Erreur): serveur.rembourser(db, {"id": 3, "depense": 4})
         serveur.rembourser(db, {"id": 3, "depense": 2})
         e = moteur.etat(db, "2026-12", AUJ)
         self.assertEqual((e["revenus"], e["total"]), (200000, 3000))  # ni revenu, ni dépense négative
@@ -649,7 +657,7 @@ class Tests(unittest.TestCase):
 
     def test_synchro_en_panne(self):
         db = base.ouvrir(":memory:")
-        db.executemany("INSERT INTO sessions VALUES(?,?,?)", [("ok", "B", "2027-05-01"), ("fini", "C", "2026-12-01")])
+        db.executemany("INSERT INTO sessions(id,banque,fin) VALUES(?,?,?)", [("ok", "B", "2027-05-01"), ("fini", "C", "2026-12-01")])
         db.executemany("INSERT INTO comptes(id,nom,type,solde,source,maj,session) VALUES(?,?,'courant',1,'sync',?,?)", [
             ("a", "Muet", "2026-12-15T10:00", "ok"), ("b", "Frais", "2026-12-22T10:00", "ok"), ("c", "Expiré", "2026-12-01T10:00", "fini")])
         self.assertEqual([a["titre"] for a in moteur.etat(db, aujourdhui=AUJ)["alertes"] if a["type"] in ("panne", "session")], ["Muet ne se met plus à jour", "C : accès à renouveler"])
@@ -692,7 +700,7 @@ class Tests(unittest.TestCase):
                 shutil.copytree(ici / "web", d / "web")
                 for f in (*ici.glob("*.py"), ici / "lancer", ici / "mon-budget.service"):
                     shutil.copy(f, d)
-                for p in ("moteur", "stockage"):
+                for p in ("moteur", "stockage", "sources"):
                     shutil.copytree(ici / p, d / p, ignore=shutil.ignore_patterns("__pycache__"))
             outils.mkdir()
             for nom, corps in {"xdg-open": 'echo "$1" >> "$HOME/ouvert"', "systemctl": "exit 1", "notify-send": ""}.items():
@@ -733,22 +741,22 @@ class Tests(unittest.TestCase):
                     os.kill(p, 15)
 
     def test_sujets_presse(self):
-        import bourse, banque, time
+        import time
         n = int(time.time()); art = lambda t, i: {"titre": t, "lien": f"https://x/{i}", "t": n - i, "source": "X"}
-        avant = bourse.garder, bourse.actus
+        avant = presse.garder, presse.actus
         def panne(*a):
-            raise banque.Erreur("panne")
+            raise Erreur("panne")
         try:
-            bourse.actus = lambda: [art("Livret A : la collecte recule", 9)]
-            bourse.garder = lambda *a: [art("Le chocolat, un bonheur", 1), art("Cours ETF Livret", 2), art("Livret A : le taux baisse", 3)]
-            self.assertEqual([a["lien"] for a in bourse.sujets(["livrets", "inconnu"])], ["https://x/3", "https://x/9"])
-            self.assertEqual(bourse.sujets([]), [])
-            bourse.garder = panne  # Google muet : les journaux d'« À la une » suffisent
-            self.assertEqual(len(bourse.sujets(["livrets"])), 1)
-            bourse.actus = lambda: []
-            self.assertRaises(banque.Erreur, bourse.sujets, ["livrets"])
+            presse.actus = lambda: [art("Livret A : la collecte recule", 9)]
+            presse.garder = lambda *a: [art("Le chocolat, un bonheur", 1), art("Cours ETF Livret", 2), art("Livret A : le taux baisse", 3)]
+            self.assertEqual([a["lien"] for a in presse.sujets(["livrets", "inconnu"])], ["https://x/3", "https://x/9"])
+            self.assertEqual(presse.sujets([]), [])
+            presse.garder = panne  # Google muet : les journaux d'« À la une » suffisent
+            self.assertEqual(len(presse.sujets(["livrets"])), 1)
+            presse.actus = lambda: []
+            self.assertRaises(Erreur, presse.sujets, ["livrets"])
         finally:
-            bourse.garder, bourse.actus = avant
+            presse.garder, presse.actus = avant
 
     def test_previsions_frais(self):
         db = base.ouvrir(":memory:")

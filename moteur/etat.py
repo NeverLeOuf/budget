@@ -121,7 +121,7 @@ def socle(v, auj):
     finies = {r["id"] for r in v.sessions if r["fin"][:10] <= auj.isoformat()}  # déjà signalées plus bas
     for c in comptes:
         if c["source"] == "sync" and c["maj"] and c["session"] not in finies and (auj - date.fromisoformat(c["maj"][:10])).days > 3:
-            alertes.append({"niveau": "attention", "titre": f"{patrimoine.noms_courts([c])[c['id']]} ne se met plus à jour", "type": "panne", "date": c["maj"][:10]})
+            alertes.append({"niveau": "attention", "titre": f"{patrimoine.noms_courts([c])[c['id']]} ne se met plus à jour", "type": "panne", "banque": c["banque"], "date": c["maj"][:10]})
     for c in comptes:
         if c["devise"] != "EUR" and c["origine"] is not None and c["solde"] is None:
             alertes.append({"niveau": "attention", "titre": f"{c['titre']} : taux de change manquant", "type": "change", "devise": c["devise"], "date": auj.isoformat()})
@@ -129,7 +129,7 @@ def socle(v, auj):
         reste = (date.fromisoformat(ses["fin"][:10]) - auj).days
         if reste <= 14:
             alertes.append({"niveau": "attention", "titre": f"{ses['banque']} : accès à renouveler",
-                            "type": "session", "date": ses["fin"][:10]})
+                            "type": "session", "banque": ses["banque"], "date": ses["fin"][:10]})
 
     noms = patrimoine.noms_courts(comptes)
     ess, trier = essentiel(mois, auj), a_trier(recentes(mois, ajouter_mois(auj, -12)), ajouter_mois(auj, -12))

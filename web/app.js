@@ -3,8 +3,26 @@ const contenu = $('#contenu');
 let banques = null, autoFait = false, derniereLecture = 0;
 const options = choisi => Object.entries(TYPES).map(([k, v]) => el('option', {value: k, selected: k === choisi}, v));
 const devises = choisi => el('select', {name: 'devise'}, ['EUR', 'USD', 'GBP', 'CHF', 'CAD', 'JPY', 'AUD', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK', 'HUF', 'RON', 'TRY', 'CNY', 'HKD', 'SGD', 'NZD', 'KRW', 'INR', 'BRL', 'MXN', 'ZAR', 'ILS', 'THB'].map(d => el('option', {selected: d === choisi}, d)));
-const bilan = r => { const n = r.bilan.reduce((a, l) => a + (l.ajoutees || 0), 0), rates = r.bilan.filter(l => l.erreur);
-  dire([rates.length < r.bilan.length || !rates.length ? n ? `${n} nouvelle${n > 1 ? 's' : ''} opération${n > 1 ? 's' : ''}.` : 'Comptes à jour.' : '', ...r.bilan.filter(l => l.ecartees).map(l => `${l.compte} : ${l.ecartees} opération(s) dans une autre devise que le compte, non comptée(s).`), ...rates.map(l => l.compte + ' : ' + l.erreur)].filter(Boolean).join('\n')); };
+// Une lecture douteuse n'a rien changé : l'utilisateur décide, au vu des deux montants, de l'enregistrer ou de garder l'ancien solde.
+async function trancher(message, ecarts, jeton) {
+  const montant = c => c === null ? 'inconnu' : nf(c / 100, {minimumFractionDigits: 2, maximumFractionDigits: 2});  // montré même en mode discret : il faut le voir pour décider
+  const lignes = ecarts.map(e => `${e.nom} : ${montant(e.avant)} avant, ${montant(e.apres)} lu maintenant.`);
+  if (!confirm([message, ...lignes, '', 'Enregistrer quand même cette lecture ?'].join('\n'))) return null;
+  const r = await envoyer('confirmer', {jeton});
+  await charger();
+  return r;
+}
+async function bilan(r, demander = true) {
+  for (const l of demander ? r.bilan.filter(l => l.doute) : []) {  // pas de question pour une synchro que personne n'a lancée : l'alerte de l'accueil suffit
+    const fait = await trancher(`${l.compte} : ${l.erreur}`, l.ecarts, l.doute);
+    if (fait) { l.ajoutees = fait.ajoutees; delete l.erreur; }
+  }
+  const nouvelles = r.bilan.reduce((total, l) => total + (l.ajoutees || 0), 0), rates = r.bilan.filter(l => l.erreur);
+  const fait = nouvelles ? `${nouvelles} nouvelle${nouvelles > 1 ? 's' : ''} opération${nouvelles > 1 ? 's' : ''}.` : 'Comptes à jour.';
+  dire([rates.length < r.bilan.length ? fait : '',
+    ...r.bilan.filter(l => l.ecartees).map(l => `${l.compte} : ${l.ecartees} opération(s) dans une autre devise que le compte, non comptée(s).`),
+    ...rates.map(l => l.compte + ' : ' + l.erreur)].filter(Boolean).join('\n'));
+}
 
 const RUBRIQUES = [['', 'Mes comptes'], ['connexions', 'Banques et import'], ['appareils', 'Appareils et partage'], ['sauvegarde', 'Sauvegarde']];
 const GENRES = [['courant', 'Comptes courants'], ['epargne', 'Épargne'], ['placement', 'Placements'], ['bien', 'Biens'], ['pret', 'Prêts']];
@@ -14,7 +32,7 @@ const sousTitre = c => [c.maison, c.fin && '··' + c.fin].filter(Boolean).join(
 const parGenre = rendre => GENRES.map(([g, nom]) => { const l = E.comptes.filter(c => c.type === g); return l.length ? carte(null, el('.entete', {}, el('h2', {}, el('i.pastille', {style: `background:var(--${{courant: 's1', epargne: 's3', placement: 's2', bien: 's4', pret: 'gris'}[g]})`}), nom), el('b.somme', {}, euros(l.reduce((a, c) => a + (c.solde || 0), 0)))), l.map(rendre)) : null; });
 const partDe = c => c.part && c.part !== 100 && c.entier !== undefined ? `ta part, ${c.part} % de ${euros(c.entier)}` : '';
 const ficheCompte = c => el('details.compte', {}, el('summary', {}, ecusson(c), el('div', {}, c.titre, el('small', {}, [sousTitre(c), partDe(c), enDevise(c)].filter(Boolean).join(' · '))), el('span.m', {}, solde(c))),
-  el('p.doux', {}, [c.source === 'manuel' && c.solde_date && 'Saisi à la main le ' + jour(c.solde_date), c.source === 'web' && 'Lu sur le site le ' + jour(c.solde_date), c.source === 'titres' && 'Suit les cours de la page Bourse', c.devise !== 'EUR' && c.solde === null && c.origine !== null && `Taux de change ${c.devise} pas encore reçu : ce compte n’entre dans aucun total`, c.source === 'sync' && c.maj && 'Mis à jour le ' + jour(c.maj), c.source === 'sync' && !c.uid && 'à reconnecter'].filter(Boolean).join(' · ')),
+  el('p.doux', {}, [c.source === 'manuel' && c.solde_date && 'Saisi à la main le ' + jour(c.solde_date), c.source === 'web' && (c.solde_date ? 'Lu sur le site le ' + jour(c.solde_date) : 'Montant non donné par la banque'), c.source === 'titres' && 'Suit les cours de la page Bourse', c.devise !== 'EUR' && c.solde === null && c.origine !== null && `Taux de change ${c.devise} pas encore reçu : ce compte n’entre dans aucun total`, c.source === 'sync' && c.maj && 'Mis à jour le ' + jour(c.maj), c.source === 'sync' && !c.uid && 'à reconnecter'].filter(Boolean).join(' · ')),
   el('form.outils', {onsubmit: agir(async ev => { const f = ev.target.elements; await envoyer('compte', {id: c.id, nom: f.nom.value, type: f.type.value, solde: f.solde.value, part: f.part.value}); await charger(); })},
     el('label', {}, 'Nom', el('input', {name: 'nom', value: c.nom})), el('label', {}, 'Type', el('select', {name: 'type'}, options(c.type))),
     c.source === 'titres' ? el('input', {type: 'hidden', name: 'solde', value: ''}) : el('label', {}, 'Corriger le solde' + (c.devise === 'EUR' ? '' : `, en ${c.devise}`), el('input', {name: 'solde', inputMode: 'decimal', placeholder: 'ex. 1250,40'})),
@@ -22,9 +40,9 @@ const ficheCompte = c => el('details.compte', {}, el('summary', {}, ecusson(c), 
   el('p.doux', {}, 'Compte joint : avec 50 %, seule ta moitié entre dans ton patrimoine, ton budget et ton reste à vivre. Classe les versements de l’autre personne en « Virement interne », pour qu’ils ne comptent pas comme tes revenus.'),
   ['manuel', 'web'].includes(c.source) && el('button.lien', {onclick: agir(async () => { if (!confirm(`Supprimer « ${c.titre} » de l'app ?`)) return; await envoyer('supprimer', {id: c.id}); await charger(); })}, 'Supprimer ce compte'));
 PAGES.comptes = arg => {
-  if (!E.local) return [...comptesDistants(), E.heberge && !E.invite && mode === 'reel' && [mesAppareils(), E.cle && connecter()]];
+  if (!E.local) return [...comptesDistants(), E.heberge && !E.invite && mode === 'reel' && [mesAppareils(), E.cle && connecter(), etatDesSources()]];
   const vue = mode === 'demo' ? '' : arg, onglets = mode === 'demo' ? null : el('nav.sous-onglets', {ariaLabel: 'Rubriques des comptes'}, RUBRIQUES.map(([k, t]) => el('a', {href: '#comptes' + (k && '/' + k), ...(k === (vue || '') && {'aria-current': 'page'})}, t)));
-  if (vue === 'connexions') return [tete('Comptes'), onglets, el('.etroit', {}, E.cle ? connecter() : cle(), el('h2.rayon', {}, 'Sans connexion à la banque'), replier('Saisir un solde à la main', 'Pour un livret, un PEA ou un prêt que l’app ne sait pas lire', ajouter()), replier('Importer un fichier CSV', 'La solution de secours, depuis le site de ta banque', importer()))];
+  if (vue === 'connexions') return [tete('Comptes'), onglets, el('.etroit', {}, E.cle ? connecter() : cle(), etatDesSources(), el('h2.rayon', {}, 'Sans connexion à la banque'), replier('Saisir un solde à la main', 'Pour un livret, un PEA ou un prêt que l’app ne sait pas lire', ajouter()), replier('Importer un fichier CSV', 'La solution de secours, depuis le site de ta banque', importer()))];
   if (vue === 'appareils') return [tete('Comptes'), onglets, el('.etroit', {}, mesAppareils(), relais())];
   if (vue === 'sauvegarde') return [tete('Comptes'), onglets, el('.etroit', {}, sauvegardes())];
   if (!E.comptes.length) return [tete('Comptes'), onglets, carte(null, el('p.doux', {}, 'Aucun compte. Commence par « Banques et import ».'))];
@@ -33,7 +51,7 @@ PAGES.comptes = arg => {
 };
 // Un réglage replié : son titre et à quoi il sert, le formulaire au clic.
 const replier = (titre, role, bloc) => { bloc.querySelector('h2')?.remove(); return el('details.replie', {}, el('summary', {}, el('span', {}, titre, el('small', {}, role))), bloc); };
-const comptesDistants = () => [tete('Comptes', mode === 'reel' && !E.invite && el('button.go', {onclick: agir(async () => { const r = await envoyer('sync'); await charger(); bilan(r); }, 'Synchronisation…')}, 'Synchroniser')),
+const comptesDistants = () => [tete('Comptes', mode === 'reel' && !E.invite && el('button.go', {onclick: agir(async () => { const r = await envoyer('sync'); await charger(); await bilan(r); }, 'Synchronisation…')}, 'Synchroniser')),
   el('.etroit', {}, parGenre(c => el('.compte-l', {}, ecusson(c), el('div', {}, c.titre, el('small', {}, [sousTitre(c), partDe(c)].filter(Boolean).join(' · '))), el('span.m', {}, solde(c)))),
   carte('Cet appareil', el('p.doux', {}, E.invite ? 'On t’a partagé ces comptes en lecture seule : tu peux tout consulter, rien modifier.' : E.heberge ? 'Les livrets, le PEA et les prêts se lisent depuis Mon Budget sur le PC fixe, qui envoie ensuite les soldes ici.' : 'L’ajout d’une banque et la lecture des livrets, du PEA et des prêts se font sur le PC fixe : ta connexion à la banque reste là-bas.'),
     el('button.sec', {onclick: agir(async () => { if (confirm('Dissocier cet appareil ? Il faudra un nouveau code pour revenir.')) { await envoyer('dissocier'); location.reload(); } })}, 'Dissocier cet appareil')))];
@@ -93,19 +111,45 @@ function connecter() {
       el('label', {}, 'Banque', choix), el('button.go', {}, 'Ouvrir le site de la banque'))
       : el('button.go', {onclick: agir(async () => { banques = await lire('/api/banques'); dessiner(); }, 'Chargement…')}, 'Voir les banques disponibles'))),
     el('.pas', {}, el('b', {}, '2'), el('div', {}, el('strong', {}, 'Colle l’adresse de la page qui ne se charge pas'), el('p.doux', {}, 'C’est normal qu’elle ne s’affiche pas : seule son adresse compte. Copie-la en entier.'),
-    el('form.outils', {onsubmit: agir(async ev => { const r = await envoyer('retour', {adresse: ev.target.elements.adresse.value}); await charger(); bilan(r); }, 'Récupération…')},
+    el('form.outils', {onsubmit: agir(async ev => { const r = await envoyer('retour', {adresse: ev.target.elements.adresse.value}); await charger(); await bilan(r); }, 'Récupération…')},
       el('label', {}, 'Adresse de retour', el('input', {name: 'adresse', required: true, autocomplete: 'off', size: 40, placeholder: 'https://localhost/retour?…'})), el('button.go', {}, 'Terminer')))),
     el('details', {}, el('summary', {}, 'Changer de clé Enable Banking'), cle()));
 }
 const SG = 'Les conditions de SG limitent la lecture automatique de ses pages, et la banque pourrait bloquer ton accès en ligne. L’app lit la liste de tes comptes une fois, juste après ta connexion.\n\nContinuer ?';
-const lireSite = (site, nom) => agir(async () => { if (site === 'sg' && !confirm(SG)) return; const r = await envoyer('epargne', {site}); await charger();
-  dire([r.comptes.length ? 'Soldes mis à jour : ' + r.comptes.join(', ') + '.' : 'Connexion réussie, mais aucun solde d’épargne ou de placement trouvé chez ' + nom + '.', r.sans.length ? 'Montant non donné par la banque : ' + r.sans.join(', ') + '. Clique sur le compte pour le saisir.' : ''].filter(Boolean).join('\n')); }, 'Connecte-toi…');
+const lireSite = (site, nom) => agir(async () => {
+  if (site === 'sg' && !confirm(SG)) return;
+  let r;
+  try { r = await envoyer('epargne', {site}); } catch (e) { await charger(); throw e; }  // l'état de cette banque a pu changer
+  await charger();
+  if (r.doutes) {
+    const [d] = r.doutes;
+    r = await trancher(d.message, d.ecarts, d.jeton);
+    if (!r) return dire('Rien n’a été modifié : tes derniers soldes sont gardés.');
+  }
+  dire([r.comptes.length ? 'Soldes mis à jour : ' + r.comptes.join(', ') + '.' : 'Connexion réussie, mais aucun solde d’épargne ou de placement trouvé chez ' + nom + '.',
+    r.sans.length ? 'Montant non donné par la banque : ' + r.sans.join(', ') + '. Clique sur le compte pour le saisir.' : '',
+    r.absents?.length ? `${nom} ne montre plus : ${r.absents.join(', ')}. Le dernier solde est gardé ; supprime le compte si tu l’as fermé.` : '',
+    r.relais ? 'Enregistré sur ce PC, mais pas envoyé : ' + r.relais : ''].filter(Boolean).join('\n'));
+}, 'Connecte-toi…');
+
+// ---------- État des sources ----------
+const ETATS = {format: 'Lecture en panne', acces: 'À reconnecter', douteux: 'À vérifier', reseau: 'Ne répond pas', limite: 'En pause', panne: 'En échec'};
+const etatSource = s => {
+  const ok = !s.echecs, heure = t => jour(t) + (t.length > 10 ? ` à ${t.slice(11, 16).replace(':', ' h ')}` : '');
+  return el('li', {}, el('div', {}, s.nom, el('small', {}, s.succes ? `dernière lecture réussie le ${heure(s.succes)}` : 'aucune lecture réussie pour l’instant'), ok ? null : el('small', {}, s.message[0].toUpperCase() + s.message.slice(1))),
+    el('span', {className: 'verdict ' + (ok ? 'bon' : 'mauvais')}, el('i', {}, ok ? '✓' : '!'), ok ? 'Fonctionne' : ETATS[s.genre] || ETATS.panne));
+};
+function etatDesSources() {
+  const l = E.sources ? [...E.sources.banques, ...E.sources.marches] : [];
+  return l.length ? el('section', {}, el('h2', {}, 'État des connexions'), el('ul.liste.connectees', {}, l.map(etatSource)),
+    el('p.doux', {}, 'Quand une source tombe en panne ou donne un montant peu crédible, l’app garde tes derniers soldes.')) : null;
+}
 const miseAJour = () => { const sync = E.comptes.filter(c => c.source === 'sync'), dates = sync.map(c => c.maj).filter(Boolean).sort(); return el('section', {}, el('h2', {}, 'Mettre à jour'),
-  sync.length ? el('.entete.bloc', {}, el('div', {}, el('strong', {}, 'Comptes courants'), el('small', {}, dates.length ? `automatique · ${jour(dates.at(-1))}` : 'automatique')), el('button.go', {onclick: agir(async () => { const r = await envoyer('sync'); await charger(); bilan(r); }, 'En cours…')}, 'Synchroniser')) : null,
+  sync.length ? el('.entete.bloc', {}, el('div', {}, el('strong', {}, 'Comptes courants'), el('small', {}, dates.length ? `automatique · ${jour(dates.at(-1))}` : 'automatique')), el('button.go', {onclick: agir(async () => { const r = await envoyer('sync'); await charger(); await bilan(r); }, 'En cours…')}, 'Synchroniser')) : null,
   el('h3', {}, 'Livrets, PEA et prêts'),
   el('ul.liste', {}, [['bourso', 'BoursoBank', 'Livrets, placements et prêts'], ['fortuneo', 'Fortuneo', 'PEA, placements et livrets'], ['sg', 'Société Générale', 'Livrets, placements et prêts']].map(([k, nom, quoi]) => {
-    const lus = E.comptes.filter(c => c.source === 'web' && c.id.startsWith(`web:${k}:`));
-    return el('li', {}, el('div', {}, el('strong', {}, nom), el('small', {}, lus.length ? `${lus.length} compte${lus.length > 1 ? 's' : ''} · ${jour(lus[0].solde_date)}` : quoi)), el('button.sec', {onclick: lireSite(k, nom)}, 'Actualiser')); })),
+    const lus = E.comptes.filter(c => c.source === 'web' && c.id.startsWith(`web:${k}:`)), dernier = lus.map(c => c.solde_date).filter(Boolean).sort().at(-1);
+    return el('li', {}, el('div', {}, el('strong', {}, nom), el('small', {}, lus.length ? `${lus.length} compte${lus.length > 1 ? 's' : ''}${dernier ? ' · ' + jour(dernier) : ''}` : quoi)), el('button.sec', {onclick: lireSite(k, nom)}, 'Actualiser')); })),
   el('p.doux', {style: 'margin-top:12px'}, 'Une fenêtre s’ouvre sur le site de la banque : connecte-toi, l’app lit les soldes puis la referme. Ton mot de passe n’est ni lu ni enregistré. Tu as 6 minutes.')); };
 const relais = () => el('section', {}, el('h2', {}, 'App hébergée'), E.relais ? el('p', {}, 'Les soldes lus sur ce PC sont aussi envoyés à ', el('a', {href: E.relais}, 'ton app hébergée'), '.')
   : el('p.doux', {}, 'Si tu installes l’app sur un serveur, relie-la ici : les livrets, le PEA et les prêts lus sur ce PC y seront envoyés.'),
@@ -210,7 +254,7 @@ async function synchroAuto() {
   const l = E.comptes.filter(c => c.source === 'sync' && c.uid);
   if (!l.some(c => !c.maj || Date.now() - new Date(c.maj) > 6 * 3600e3)) return;
   dire('Synchronisation en cours…');
-  try { const r = await envoyer('sync'); await charger(); bilan(r); } catch (e) { dire(panne(e)); }
+  try { const r = await envoyer('sync'); await charger(); await bilan(r, false); } catch (e) { dire(panne(e)); }
 }
 // Prépare les pages lourdes pendant que rien ne se passe, une à la fois.
 async function preparer() {

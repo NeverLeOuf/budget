@@ -17,7 +17,7 @@ import urllib.request
 from datetime import datetime, timedelta
 from http.cookies import SimpleCookie
 
-from banque import Erreur
+from sources.contrat import Erreur
 
 OUBLI = 180  # jours sans visite : un appareil perdu ou revendu ne garde pas l'accès pour toujours
 DUREE, ESSAIS, USAGES = 600, 5, 3  # 3 usages : sur iPhone, Safari et l'icône d'accueil comptent séparément

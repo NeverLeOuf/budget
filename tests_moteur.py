@@ -1,9 +1,10 @@
 """La base et le calcul incrémental : rien de perdu, rien de faux, rien d'écrit par une simple lecture. Lancé par tests.py."""
-import http.client, json, random, sqlite3, sys, tempfile, threading, unittest
+import http.client, random, sqlite3, sys, tempfile, threading, unittest
 from datetime import date, timedelta
 from pathlib import Path
 
-import appareils, banque, base, demo, fond, moteur, sauvegarde, serveur, stockage
+import appareils, base, demo, fond, moteur, sauvegarde, serveur, stockage
+from sources.contrat import Erreur
 from stockage import migrations
 
 AUJ = date.today()
@@ -90,7 +91,7 @@ class Migrations(unittest.TestCase):
             c.close()
             faux = base.DOSSIER / "faux.db"; faux.write_text("non")
             for x in (faux, base.DOSSIER / "absent.db"):
-                with self.assertRaises(banque.Erreur): sauvegarde.restaurer(x)
+                with self.assertRaises(Erreur): sauvegarde.restaurer(x)
         finally:
             base.DOSSIER = avant
 

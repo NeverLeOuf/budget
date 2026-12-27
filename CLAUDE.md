@@ -11,6 +11,7 @@ Finances personnelles en local : Python (bibliothèque standard) et SQLite, inte
 
 - Schéma de la base : ajouter une étape à la fin de `stockage/migrations.py`, ne jamais modifier une étape publiée.
 - Écrire dans `with db.ecriture()`, lire dans `with db.lecture()`. Une requête GET n'écrit pas : passer par `fond.plus_tard`.
+- Une source (`sources/`) n'écrit jamais dans la base et lève une erreur de `sources/contrat.py`. Un solde lu passe par `sources/releve.py`, qui le contrôle.
 - Ce que rend `moteur` est partagé entre les pages : ne jamais le modifier.
 
 ## Commandes

@@ -13,6 +13,10 @@ function detailAlerte(a) {
     ancien: () => `Il date du ${jour(a.date)}. À refaire dans Comptes.`,
     panne: () => `Dernière lecture réussie le ${jour(a.date)}. Synchronise ou reconnecte la banque : d’ici là, tes chiffres sont incomplets.`,
     change: () => `Le taux ${a.devise} n’est pas encore reçu : ce compte n’entre dans aucun total. L’app réessaie toute seule.`,
+    source: () => ({format: `L’app n’arrive plus à lire cette source : elle a sans doute changé. Tes soldes ne bougent pas en attendant une mise à jour de l’app.`,
+      acces: 'Reconnecte cette banque dans Comptes. D’ici là, tes chiffres sont incomplets.',
+      douteux: 'Un montant lu était peu crédible : il n’a pas été enregistré. Relance la lecture dans Comptes pour le vérifier.'}[a.genre]
+      || `${a.date ? `Dernière lecture réussie le ${jour(a.date)}. ` : ''}Tes derniers soldes sont gardés.`),
     session: () => `À refaire avant le ${jour(a.date)} dans Comptes.`}[a.type]();
 }
 // Prêts : ce qu'il reste à rembourser, avec le détail donné par la banque.
@@ -68,7 +72,7 @@ const ecartHabitude = (v, h, court) => { const d = v - h; return Math.abs(d) < M
 
 // ---------- Accueil ----------
 function aFaire() {
-  const l = [...E.alertes.filter(a => a.niveau !== 'info').map(a => [a.titre, detailAlerte(a), ['session', 'panne'].includes(a.type) ? '#comptes/connexions' : a.type === 'hausse' ? '#budget/reguliers' : '#budget', 'Voir', a.niveau === 'grave']),
+  const l = [...E.alertes.filter(a => a.niveau !== 'info').map(a => [a.titre, detailAlerte(a), ['session', 'panne', 'source'].includes(a.type) ? '#comptes/connexions' : a.type === 'hausse' ? '#budget/reguliers' : '#budget', 'Voir', a.niveau === 'grave']),
     ...E.conseils.filter(c => !E.plan || !['matelas', 'dort'].includes(c.type)).map(c => { const [t, d, a, h] = CONSEILS[c.type](c); return [t, d, h, a]; }), ...E.alertes.filter(a => a.niveau === 'info').map(a => [a.titre, detailAlerte(a), a.type === 'ancien' ? '#comptes' : '#operations', 'Voir'])];
   const li = ([t, d, h, a, grave]) => el('li', {}, el('strong', {className: grave ? 'moins' : ''}, t), el('p', {}, d), el('a.vers', {href: h}, a)), ul = el('ul.conseils', {}, l.slice(0, 2).map(li)), reste = l.slice(2);
   return l.length ? carte('À regarder', ul, reste.length ? el('button.lien', {type: 'button', onclick: ev => { ul.append(...reste.map(li)); ev.currentTarget.remove(); }}, `Voir ${reste.length} de plus`) : null) : null;
