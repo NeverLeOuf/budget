@@ -59,8 +59,8 @@ export const OUTILS = {
               zero: true,
               date: anMois,
               series: [
-                {nom: 'Valeur', couleur: 'var(--s1)', pts: val},
-                {nom: 'Versé', couleur: 'var(--s2)', pts: verse},
+                {nom: 'Valeur', couleur: 'var(--cat-1)', pts: val},
+                {nom: 'Versé', couleur: 'var(--cat-2)', pts: verse},
               ],
             }),
           ];
@@ -118,8 +118,8 @@ export const OUTILS = {
                       zero: true,
                       date: anMois,
                       series: [
-                        {nom: 'Valeur', couleur: 'var(--s1)', pts: val},
-                        {nom: 'Versé', couleur: 'var(--s2)', pts: ver},
+                        {nom: 'Valeur', couleur: 'var(--cat-1)', pts: val},
+                        {nom: 'Versé', couleur: 'var(--cat-2)', pts: ver},
                       ],
                     }),
                   ];
@@ -167,7 +167,9 @@ export const OUTILS = {
             el(
               '.rail',
               {style: 'margin:14px 0'},
-              el('i', {style: `width:${cible ? Math.min(100, (100 * v.epargne) / cible) : 100}%;background:var(--s3)`}),
+              el('i', {
+                style: `width:${cible ? Math.min(100, (100 * v.epargne) / cible) : 100}%;background:var(--cat-3)`,
+              }),
             ),
             el(
               '.chiffres',
@@ -343,8 +345,8 @@ export const OUTILS = {
                 : `Avantage d’environ ${eur(Math.abs(eco - gain))} sur ${a.n} mois.`,
             ),
             duel([
-              ['Rembourser : intérêts évités', eco, eur(eco), 'var(--s1)'],
-              ['Placer : gains', gain, eur(gain), 'var(--s3)'],
+              ['Rembourser : intérêts évités', eco, eur(eco), 'var(--cat-1)'],
+              ['Placer : gains', gain, eur(gain), 'var(--cat-3)'],
             ]),
             el(
               '.chiffres',
@@ -386,8 +388,8 @@ export const OUTILS = {
             ),
             el('h3', {}, 'Impôts à payer'),
             duel([
-              ['Avec un PEA', pea, eur(pea), 'var(--s3)'],
-              ['Avec un compte-titres', cto, eur(cto), 'var(--s2)'],
+              ['Avec un PEA', pea, eur(pea), 'var(--cat-3)'],
+              ['Avec un compte-titres', cto, eur(cto), 'var(--cat-2)'],
             ]),
             el(
               '.chiffres',
@@ -422,8 +424,8 @@ export const OUTILS = {
             el('.geant.moins', {}, '− ' + eur(perte)),
             el('p', {}, `soit ${pct(tot ? perte / tot : 0, 0, false)} de ton argent total.`),
             duel([
-              ['Ton argent aujourd’hui', tot, eur(tot), 'var(--s1)'],
-              ['Après la chute', tot - perte, eur(tot - perte), 'var(--s2)'],
+              ['Ton argent aujourd’hui', tot, eur(tot), 'var(--cat-1)'],
+              ['Après la chute', tot - perte, eur(tot - perte), 'var(--cat-2)'],
             ]),
             el(
               '.chiffres',
@@ -477,7 +479,7 @@ export const OUTILS = {
                 zero: true,
                 aire: true,
                 date: anMois,
-                series: [{nom: 'Capital', couleur: 'var(--s1)', pts}],
+                series: [{nom: 'Capital', couleur: 'var(--cat-1)', pts}],
               }),
           ];
         },
@@ -503,12 +505,12 @@ const situation = k => {
 const RAYONS = [
   [
     'Mettre à l’abri',
-    's3',
+    'cat-3',
     {securite: 'M12 4l7 3v5c0 4-3 7-7 8-4-1-7-4-7-8V7z', livrets: 'M5 6h14v13H5zM5 10h14M9 14h6'},
   ],
   [
     'Faire grandir',
-    's1',
+    'cat-1',
     {
       interets: 'M4 19h16M6 16v-3M11 16V9M16 16V5',
       histoire: 'M12 7v5l3 2M5 12a7 7 0 1 0 2-5M5 5v3h3',
@@ -517,7 +519,7 @@ const RAYONS = [
   ],
   [
     'Décider',
-    's2',
+    'cat-2',
     {
       partage:
         'M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19c0-3 2-5 5-5s5 2 5 5M14 14c4-1 7 1 7 5',

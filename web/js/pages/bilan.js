@@ -36,7 +36,7 @@ export function bilanMois() {
   const fait = (nom, val, note, clic) =>
     el(
       clic ? 'button.tuile' : '.tuile',
-      clic ? {type: 'button', onclick: clic, style: 'text-align:left;--c:var(--s1)'} : {style: '--c:var(--s1)'},
+      clic ? {type: 'button', onclick: clic, style: 'text-align:left;--c:var(--cat-1)'} : {style: '--c:var(--cat-1)'},
       el('span', {}, nom),
       el('b', {style: 'font-size:20px;letter-spacing:0'}, val),
       el('small', {}, note),
@@ -186,7 +186,7 @@ export function bilanAnnee() {
           barres(
             a.mois,
             ['Revenus', 'Dépenses'],
-            ['var(--s3)', 'var(--s1)'],
+            ['var(--cat-3)', 'var(--cat-1)'],
             x => euros(x, 0),
             m => {
               vue.bilan = 'mois';

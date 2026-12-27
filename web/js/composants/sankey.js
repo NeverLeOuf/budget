@@ -52,7 +52,10 @@ export function sankey(F, clic) {
         }
         return l;
       };
-      const E0 = F.entrees.map(e => ({...e, couleur: /^Pris sur|^Repris/.test(e.nom) ? 'var(--gris)' : 'var(--s3)'}));
+      const E0 = F.entrees.map(e => ({
+        ...e,
+        couleur: /^Pris sur|^Repris/.test(e.nom) ? 'var(--cat-autre)' : 'var(--cat-3)',
+      }));
       const G = F.groupes.map(g => ({...g, couleur: TEINTES[g.nom]})),
         C = feuilles.map(f => ({...f, couleur: TEINTES[f.groupe]}));
       colonne(C, xs.at(-1), 0); // un peu plus d'air entre les grands postes

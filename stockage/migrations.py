@@ -59,7 +59,12 @@ def etape_2(db):
     db.execute("ALTER TABLE sessions ADD COLUMN fournisseur TEXT NOT NULL DEFAULT 'enable_banking'")
 
 
-ETAPES = [etape_1, etape_2]
+def etape_3(db):
+    """1.7.0 : les opérations notées à la main, en attendant que la banque les confirme."""
+    db.execute("ALTER TABLE operations ADD COLUMN saisie TEXT")  # jour où elle a été notée ; NULL : elle vient de la banque
+
+
+ETAPES = [etape_1, etape_2, etape_3]
 
 
 def numero(db):

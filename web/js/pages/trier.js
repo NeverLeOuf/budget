@@ -109,7 +109,7 @@ function avancement() {
   const fait = 1 - E.trier.part;
   return carte(
     'Avancement',
-    el('.rail', {}, jauge('tri', 100 * fait, {style: 'background:var(--s3)'})),
+    el('.rail', {}, jauge('tri', 100 * fait, {style: 'background:var(--cat-3)'})),
     el(
       'p.doux',
       {style: 'margin-top:8px'},

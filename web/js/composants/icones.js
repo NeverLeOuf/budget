@@ -3,29 +3,29 @@ import {s} from './figure.js';
 
 /* Diagramme de flux : rentrées -> total -> grands postes -> catégories. L'épaisseur est proportionnelle au montant. */
 export const TEINTES = {
-  Essentiel: 'var(--s1)',
-  Plaisirs: 'var(--s2)',
-  Épargne: 'var(--s3)',
-  Reste: 'var(--s3)',
-  'À trier': 'var(--gris)',
+  Essentiel: 'var(--cat-1)',
+  Plaisirs: 'var(--cat-2)',
+  Épargne: 'var(--cat-3)',
+  Reste: 'var(--cat-3)',
+  'À trier': 'var(--cat-autre)',
 };
 
 // ---------- Briques communes ----------
 // Une couleur par famille de dépenses, la même que dans le graphe de flux.
 const FAMILLE = {
-  Logement: 's1',
-  Courses: 's1',
-  Transports: 's1',
-  Santé: 's1',
-  Télécom: 's1',
-  Prêt: 's1',
-  'Frais et impôts': 's1',
-  Restaurants: 's2',
-  'Jeux et loisirs': 's2',
-  Abonnements: 's2',
-  Achats: 's2',
-  Épargne: 's3',
-  Revenus: 's3',
+  Logement: 'cat-1',
+  Courses: 'cat-1',
+  Transports: 'cat-1',
+  Santé: 'cat-1',
+  Télécom: 'cat-1',
+  Prêt: 'cat-1',
+  'Frais et impôts': 'cat-1',
+  Restaurants: 'cat-2',
+  'Jeux et loisirs': 'cat-2',
+  Abonnements: 'cat-2',
+  Achats: 'cat-2',
+  Épargne: 'cat-3',
+  Revenus: 'cat-3',
 };
 
 const DESSINS = {
@@ -48,14 +48,14 @@ const DESSINS = {
 };
 
 export const icone = cat => {
-  const i = el('i.ico', {'aria-hidden': 'true', style: `--c:var(--${FAMILLE[cat] || 'gris'})`});
+  const i = el('i.ico', {'aria-hidden': 'true', style: `--c:var(--${FAMILLE[cat] || 'cat-autre'})`});
   i.append(s('svg', {viewBox: '0 0 24 24'}, s('path', {d: DESSINS[cat] || DESSINS.Autres})));
   return i;
 };
 
 const SIGLE = {BoursoBank: 'B', Fortuneo: 'F', 'Société Générale': 'SG'};
 
-export const couleurDe = cat => `var(--${FAMILLE[cat] || 'gris'})`;
+export const couleurDe = cat => `var(--${FAMILLE[cat] || 'cat-autre'})`;
 
 export const signe = (d, c) => {
   const i = el('i.ico', {'aria-hidden': 'true', style: `--c:var(--${c})`});

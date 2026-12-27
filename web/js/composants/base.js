@@ -158,7 +158,7 @@ export const vide = () => [
       'button.go',
       {
         onclick: () => {
-          location.hash = 'comptes';
+          location.hash = 'reglages/connexions';
         },
       },
       'Ajouter un compte',
@@ -167,12 +167,14 @@ export const vide = () => [
 ];
 
 const ROLE = {
-  Plan: 'Quoi faire de ton argent, dans quel ordre',
+  'Plan et objectifs': 'Quoi faire de ton argent, dans quel ordre',
   Patrimoine: 'Combien tu as, où, et vers quoi tu vas',
   Opérations: 'Tout ce qui entre et sort, jour par jour',
   Budget: 'Ce que tu as dépensé, et ce qui change',
   Flux: 'D’où vient ton argent et où il part',
-  Comptes: 'Tes banques, tes soldes et ce que tu partages',
+  'Comptes partagés': 'Les comptes qu’on te montre, en lecture seule',
+  'À venir': 'Tes paiements réguliers et ton solde des prochaines semaines',
+  Réglages: 'Tes banques, tes appareils et l’apparence de l’app',
   Bourse: 'Tes titres et les marchés',
   Actualités: 'L’essentiel de l’économie, sans publicité',
   Outils: 'Des calculateurs pour décider avec des chiffres',
@@ -212,9 +214,9 @@ export const legendeFamilles = () =>
     '.legende',
     {},
     [
-      ['s1', 'Essentiel'],
-      ['s2', 'Plaisirs'],
-      ['gris', 'Autre'],
+      ['cat-1', 'Essentiel'],
+      ['cat-2', 'Plaisirs'],
+      ['cat-autre', 'Autre'],
     ].map(([c, n]) => el('span', {}, el('i.pastille', {style: `background:var(--${c})`}), n)),
   );
 
@@ -250,22 +252,20 @@ export function choixMois() {
   );
 }
 
-const SENS = {Revenus: ['↓', 's3'], Dépenses: ['↑', 's1'], Dépensé: ['↑', 's1'], 'Paiements réguliers': ['↻', 's2']};
+const SENS = {
+  Revenus: ['↓', 'cat-3'],
+  Dépenses: ['↑', 'cat-1'],
+  Dépensé: ['↑', 'cat-1'],
+  'Paiements réguliers': ['↻', 'cat-2'],
+};
 
 export const tuile = (nom, valeur, classe = '', note) =>
   el(
     '.tuile',
-    {style: `--c:var(--${SENS[nom]?.[1] || (classe === 'moins' ? 'moins' : 'plus')})`},
+    {style: `--c:var(--${SENS[nom]?.[1] || (classe === 'moins' ? 'perte' : 'gain')})`},
     el('span', {}, el('i.sens', {'aria-hidden': 'true'}, SENS[nom]?.[0] || '='), nom),
     el('b', {className: classe}, valeur),
     note && el('small', {}, note),
-  );
-
-export const ongletsDe = (base, l, vue, nom) =>
-  el(
-    'nav.sous-onglets',
-    nom ? {ariaLabel: nom} : {},
-    l.map(([k, t]) => el('a', {href: `#${base}${k && '/' + k}`, ...(k === vue && {'aria-current': 'page'})}, t)),
   );
 
 // Un écart d'argent : le signe et la couleur disent la même chose.

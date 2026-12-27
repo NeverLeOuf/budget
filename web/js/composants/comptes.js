@@ -22,7 +22,7 @@ export function prets() {
         r = -(c.solde || 0),
         fait = d.initial && c.solde !== null ? Math.max(0, 1 - r / d.initial) : null;
       if (c.solde === null)
-        return el('p', {}, `${c.titre} : la banque n'a pas donné le capital restant. Saisis-le dans Comptes.`);
+        return el('p', {}, `${c.titre} : la banque n'a pas donné le capital restant. Saisis-le dans Patrimoine.`);
       return el(
         'div',
         {style: 'margin-bottom:14px'},
@@ -33,7 +33,7 @@ export function prets() {
           el('span.m', {}, euros(r, 0) + ' restants'),
         ),
         fait !== null && [
-          el('.rail', {}, el('i', {style: `width:${100 * fait}%;background:var(--s3)`})),
+          el('.rail', {}, el('i', {style: `width:${100 * fait}%;background:var(--cat-3)`})),
           el('p.doux', {style: 'margin-top:6px'}, `${pct(fait, 0, false)} remboursé sur ${euros(d.initial, 0)}`),
         ],
         el(
@@ -58,10 +58,10 @@ export function prets() {
 
 // ---------- Patrimoine : combien, où, ce qui a changé, et où tu vas ----------
 export const CLASSES = [
-  ['courant', 'Comptes courants', 's1'],
-  ['epargne', 'Épargne', 's3'],
-  ['placement', 'Placements', 's2'],
-  ['bien', 'Biens', 's4'],
+  ['courant', 'Comptes courants', 'cat-1'],
+  ['epargne', 'Épargne', 'cat-3'],
+  ['placement', 'Placements', 'cat-2'],
+  ['bien', 'Biens', 'cat-4'],
 ];
 
 export const GENRES = [

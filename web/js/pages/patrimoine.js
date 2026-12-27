@@ -1,14 +1,14 @@
-import {E, vue, masque} from '../noyau/etat.js';
+import {boutonSynchro, ficheCompte, ligneCompte, miseAJour} from './comptes.js';
+import {E, mode, vue, masque} from '../noyau/etat.js';
 import {el} from '../noyau/dom.js';
-import {temps, reculer, montantFin, jour, LONG, pct, euros, nf, enDevise} from '../noyau/format.js';
+import {temps, reculer, montantFin, jour, LONG, pct, euros, nf} from '../noyau/format.js';
 import {montant} from '../noyau/animation.js';
 import {dessiner} from '../noyau/navigation.js';
 import {bloc, groupe} from '../noyau/rendu.js';
 import {ecartDe, carte, segments, vide, tete} from '../composants/base.js';
-import {ecusson} from '../composants/icones.js';
 import {aires} from '../composants/aires.js';
 import {courbes} from '../composants/courbes.js';
-import {CLASSES, sousTitre, partDe, solde, prets} from '../composants/comptes.js';
+import {CLASSES, prets} from '../composants/comptes.js';
 import {projection} from './projection.js';
 
 const DUREES_P = {30: '1 mois', 91: '3 mois', 182: '6 mois', 365: '1 an', tout: 'Tout'};
@@ -87,7 +87,7 @@ const courbeNette = (connus, survol) =>
     aire: true,
     survol,
     format: x => euros(x, 0),
-    series: [{nom: 'Patrimoine net', couleur: 'var(--s1)', pts: connus.map(x => [temps(x[0]), x[1]])}],
+    series: [{nom: 'Patrimoine net', couleur: 'var(--cat-1)', pts: connus.map(x => [temps(x[0]), x[1]])}],
   });
 
 function courbeParType() {
@@ -159,29 +159,25 @@ function repartition() {
         el('span.pc', {}, part),
         el('span.m', {}, montant('classe ' + k, v), avant !== null && el('small', {}, ecartDe(v - avant))),
       ),
-      el('div', {}, comptes.map(ligneCompte)),
+      el('div', {}, comptes.map(E.local ? ficheCompte : ligneCompte)),
     );
   };
   return carte(
     null,
-    el('.entete', {}, el('h2', {}, 'Où est ton argent'), el('a.vers', {href: '#comptes'}, 'Gérer mes comptes')),
+    el(
+      '.entete',
+      {},
+      el('h2', {}, 'Où est ton argent'),
+      el('span.doux', {}, 'touche une ligne pour ouvrir ses comptes'),
+    ),
     el('.part.grande', {role: 'img', ariaLabel: 'Répartition de ce que tu possèdes'}, parts),
     el(
       'div',
       {},
-      [...CLASSES, ['pret', 'Prêts', 'gris']].filter(([k]) => E.comptes.some(c => c.type === k)).map(classe),
+      [...CLASSES, ['pret', 'Prêts', 'cat-autre']].filter(([k]) => E.comptes.some(c => c.type === k)).map(classe),
     ),
   );
 }
-const ligneCompte = c =>
-  el(
-    '.compte-l',
-    {},
-    ecusson(c),
-    el('div', {}, c.titre, el('small', {}, [sousTitre(c), partDe(c), enDevise(c)].filter(Boolean).join(' · '))),
-    el('span.m', {}, solde(c)),
-  );
-
 // Quatre lectures qui mènent chacune à un geste. Une seule phrase par constat.
 function diagnostic() {
   const p = E.patrimoine,
@@ -257,20 +253,37 @@ function soldesInconnus() {
   const noms = E.comptes.filter(c => c.solde === null).map(c => c.titre);
   if (!noms.length) return null;
   const texte = `${noms.join(', ')} : solde inconnu, non compté dans le total.`;
-  return el('a.rappel', {href: '#comptes'}, el('span', {}, texte), el('b', {}, 'Compléter'));
+  return el(
+    'p.rappel',
+    {},
+    el('span', {}, texte),
+    E.local && el('span.doux', {}, 'Ouvre le compte ci-dessous pour le compléter.'),
+  );
 }
 
 export const patrimoine = () => {
   if (!E.comptes.length) return vide();
   return [
-    bloc('tete', () => tete('Patrimoine', el('a.sec', {href: '#comptes/connexions'}, 'Ajouter un compte'))),
+    bloc('tete', () =>
+      tete(
+        'Patrimoine',
+        E.local
+          ? mode === 'reel' && el('a.sec', {href: '#reglages/connexions'}, 'Ajouter un compte')
+          : mode === 'reel' && boutonSynchro('Synchronisation…'),
+      ),
+    ),
     bloc('inconnus', soldesInconnus),
     bloc('courbe', courbePatrimoine),
     groupe(
       'colonnes',
       '.principal',
       groupe('gauche', 'div', bloc('repartition', repartition), bloc('prets', prets)),
-      groupe('droite', 'div', bloc('diagnostic', diagnostic)),
+      groupe(
+        'droite',
+        'div',
+        bloc('diagnostic', diagnostic),
+        bloc('maj', () => E.local && mode === 'reel' && miseAJour()),
+      ),
     ),
     bloc('projection', () => projection({reglable: true})),
   ];

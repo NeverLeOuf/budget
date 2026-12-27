@@ -129,7 +129,7 @@ function portefeuille(p) {
                   hauteur: 200,
                   aire: true,
                   format: v => euros(v, 0),
-                  series: [{nom: 'Valeur', couleur: 'var(--s1)', pts: p.courbe.map(([t, v]) => [t * 1000, v])}],
+                  series: [{nom: 'Valeur', couleur: 'var(--cat-1)', pts: p.courbe.map(([t, v]) => [t * 1000, v])}],
                 }),
                 el(
                   'p.doux',
@@ -173,7 +173,7 @@ function portefeuille(p) {
               {},
               p.compte
                 ? 'Ce total est compté dans ton patrimoine et suit les cours.'
-                : 'Ce total n’est pas compté dans ton patrimoine. Ajoute-le seulement si aucun compte de la page Comptes ne contient déjà ces titres.',
+                : 'Ce total n’est pas compté dans ton patrimoine. Ajoute-le seulement si aucun compte de la page Patrimoine ne contient déjà ces titres.',
             ),
             el(
               'button.sec',
@@ -232,7 +232,7 @@ function comparateur() {
       ['^FCHI', 'CAC 40'],
     ]),
     zone = el('div'),
-    COUL = ['var(--s1)', 'var(--s2)', 'var(--s3)'];
+    COUL = ['var(--cat-1)', 'var(--cat-2)', 'var(--cat-3)'];
   let duree = 5;
   const voir = () => {
     const l = [...choisis];
@@ -345,8 +345,8 @@ function radiographie(p) {
   return carte(
     'Radiographie',
     duel([
-      ['Fonds et ETF (beaucoup d’entreprises)', pf, pct(pf, 0, false), 'var(--s1)'],
-      ['Actions en direct (une entreprise)', 1 - pf, pct(1 - pf, 0, false), 'var(--s2)'],
+      ['Fonds et ETF (beaucoup d’entreprises)', pf, pct(pf, 0, false), 'var(--cat-1)'],
+      ['Actions en direct (une entreprise)', 1 - pf, pct(1 - pf, 0, false), 'var(--cat-2)'],
     ]),
     el(
       'ul.radio',

@@ -4,6 +4,7 @@ import {$, calme, contenu, el} from './dom.js';
 import {enMemoire, envoyer, garderLecture, lire, lireNeuf, oublier, panne, urlEtat} from './api.js';
 import {bloc, poser, vider} from './rendu.js';
 import {dire} from '../composants/message.js';
+import {situer, vuesDe, nomDe} from './rubriques.js';
 import {cacherBulle} from '../composants/figure.js';
 
 let pages = {}; // nom → fonction(argument) qui renvoie les blocs de la page
@@ -13,30 +14,31 @@ export function installer(lesPages, bilan) {
   apresSynchro = bilan;
 }
 
-const MERE = {trier: 'operations'}; // l'onglet à allumer pour une page qui n'a pas le sien
-export const POUR_INVITE = ['accueil', 'operations', 'budget', 'flux', 'comptes'];
-
 // ---------- Dessiner ----------
 let affichee = null; // la page à l'écran : tant qu'elle ne change pas, seuls ses blocs périmés sont refaits
 let relache;
 
 export function dessiner() {
-  const [demandee, ...reste] = location.hash.slice(1).split('/');
-  const permise = pages[demandee] && (!E.invite || POUR_INVITE.includes(demandee));
-  const page = permise ? demandee : 'accueil';
-  const argument = permise ? reste.join('/') : '';
+  const lieu = situer(location.hash.slice(1));
+  const {page, argument} = lieu;
   const adresse = `${mode} ${page}/${argument}`;
   const haut = scrollY;
 
   document.body.classList.remove('seul');
   document.body.classList.toggle('invite', !!E.invite);
-  majMenu(MERE[page] || page);
+  document.body.classList.toggle('discret-actif', masque);
+  majMenu(lieu.rubrique);
   cacherBulle();
 
   contenu.style.minHeight = contenu.offsetHeight + 'px'; // la page ne remonte pas pendant qu'on la remplace
   if (affichee !== adresse) vider(contenu);
   affichee = adresse;
-  poser(contenu, [bloc('avis', () => avis(page)), ...pages[page](argument)]);
+  poser(contenu, [
+    bloc('avis', () => avis(page)),
+    bloc('vues', () => ongletsDe(lieu.rubrique, lieu.vue)),
+    ...pages[page](argument),
+  ]);
+  montrerOnglet();
   if (scrollY !== haut) scrollTo(0, haut);
   clearTimeout(relache);
   relache = setTimeout(() => (contenu.style.minHeight = ''), 700);
@@ -58,15 +60,49 @@ function avis(page) {
       'Copie locale de ton PC. ',
       el('a', {href: E.relais}, 'Ouvrir l’app hébergée, toujours à jour'),
     );
-  if (mode === 'demo' && !['actus', 'outils'].includes(page)) {
+  if (mode === 'demo' && !['actus', 'outils', 'reglages'].includes(page)) {
     const retour = el('button.lien', {onclick: () => basculer('reel')}, 'Voir mes données');
     return el('p.doux', {}, 'Comptes fictifs, cours réels. ', retour);
   }
 }
 
+// Les vues de la rubrique, en haut de page. Une rubrique à une seule vue n'en montre pas.
+function ongletsDe(rubrique, vueCourante) {
+  const l = vuesDe(rubrique);
+  if (l.length < 2) return null;
+  const compte = {trier: E.trier?.n};
+  return el(
+    'nav.sous-onglets',
+    {ariaLabel: nomDe(rubrique)},
+    l.map(([v, nom]) =>
+      el(
+        'a',
+        {href: '#' + v, ...(v === vueCourante && {'aria-current': 'page'})},
+        nom,
+        compte[v] ? el('span.nombre', {}, compte[v]) : null,
+      ),
+    ),
+  );
+}
+// Sur un écran étroit, l'onglet choisi est amené à l'écran.
+function montrerOnglet() {
+  const nav = contenu.querySelector('.sous-onglets'),
+    a = nav?.querySelector('[aria-current]');
+  if (a) nav.scrollLeft = a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2;
+}
+
+// La vue d'à côté dans la même rubrique : 1 pour la suivante, -1 pour la précédente.
+export function voisine(sens) {
+  const {rubrique, vue: ici} = situer(location.hash.slice(1));
+  const l = vuesDe(rubrique).map(([v]) => v);
+  return l[l.indexOf(ici) + sens];
+}
+
+// Noter une opération demande un compte et l'accès complet.
+export const peutNoter = () => !E.invite && E.comptes.some(c => ['courant', 'epargne'].includes(c.type));
+
 function majMenu(onglet) {
-  for (const a of document.querySelectorAll('#onglets a')) {
-    a.hidden = !!E.invite && !POUR_INVITE.includes(a.hash.slice(1));
+  for (const a of document.querySelectorAll('#onglets a, #regler')) {
     if (a.hash === '#' + onglet) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   }
@@ -75,7 +111,7 @@ function majMenu(onglet) {
   $('#masquer').setAttribute('aria-pressed', masque);
   $('#masquer').setAttribute('aria-label', texte);
   $('#masquer span').textContent = texte;
-  $('#onglets a[aria-current]')?.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
+  $('#noter').hidden = !peutNoter();
 }
 
 // ---------- Charger ----------

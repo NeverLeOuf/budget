@@ -9,10 +9,10 @@ from sources.banques.navigateur import Navigateur
 ICI = Path(__file__).resolve().parent
 PORT = 8798
 ADRESSE = f"http://127.0.0.1:{PORT}"
-PAGES = ("accueil", "patrimoine", "operations", "operations/Courses/12", "trier", "budget", "budget/reguliers", "budget/objectifs", "budget/bilan", "plan",
-         "flux", "comptes", "bourse", "actus", "outils", "outils/partage", "outils/achat", "outils/interets", "outils/securite", "outils/livrets", "outils/pret",
+PAGES = ("accueil", "patrimoine", "operations", "operations/Courses/12", "trier", "budget", "budget/reguliers", "budget/bilan", "plan",
+         "flux", "reglages/apparence", "bourse", "actus", "outils", "outils/partage", "outils/achat", "outils/interets", "outils/securite", "outils/livrets", "outils/pret",
          "outils/impots", "outils/choc", "outils/liberte")
-DU_MOIS = ("accueil", "patrimoine", "budget", "budget/reguliers", "budget/bilan", "plan", "flux", "comptes", "trier")  # dessinées depuis l'état du mois
+DU_MOIS = ("accueil", "patrimoine", "budget", "budget/reguliers", "budget/bilan", "plan", "flux", "trier")  # dessinées depuis l'état du mois
 
 
 class Fenetre(Navigateur):
@@ -91,9 +91,117 @@ class Interface(unittest.TestCase):
 
     def test_modules_declares(self):
         """Chaque module est préchargé par la page et gardé par le service worker : l'un oublié, l'app ne s'ouvre plus hors ligne."""
-        disque = sorted("/js/" + p.relative_to(ICI / "web/js").as_posix() for p in (ICI / "web/js").rglob("*.js"))
-        self.assertEqual(sorted(re.findall(r'modulepreload" href="([^"]+)"', (ICI / "web/index.html").read_text())), disque)
-        self.assertEqual(sorted(re.findall(r"'(/js/[^']+)'", (ICI / "web/sw.js").read_text())), disque)
+        fichiers = lambda genre: sorted("/" + p.relative_to(ICI / "web").as_posix() for p in (ICI / "web" / genre).rglob("*." + genre))
+        page, garde = (ICI / "web/index.html").read_text(), (ICI / "web/sw.js").read_text()
+        self.assertEqual(sorted(re.findall(r'modulepreload" href="([^"]+)"', page)), fichiers("js"))
+        self.assertEqual(sorted(re.findall(r'stylesheet" href="([^"]+)"', page)), fichiers("css"))
+        self.assertEqual(sorted(re.findall(r"'(/(?:js|css)/[^']+)'", garde)), sorted(fichiers("js") + fichiers("css")))
+
+    def test_jetons(self):
+        """Tailles de texte, rayons, espacements et couleurs ne se choisissent que dans jetons.css."""
+        for f in (ICI / "web/css").glob("*.css"):
+            if f.name == "jetons.css":
+                continue
+            t = f.read_text()
+            self.assertEqual(re.findall(r"font-size: *[\d.]+px|border-radius: *[\d.]+(?:px|%)", t), [], f.name)
+            grands = [v for v in re.findall(r"(?:padding|margin|gap)[a-z-]*: ([^;]+);", t) if "clamp" not in v and "env(" not in v for v in re.findall(r"(\d+)px", v) if int(v) > 5]
+            self.assertEqual(grands, [], f.name)
+            self.assertLessEqual({c.lower() for c in re.findall(r"#[0-9a-fA-F]{3,8}\b(?=[; )])", t)}, {"#fff", "#d6006d", "#4c7a12", "#c8102e"}, f.name)  # QR code et logos des banques
+
+    def test_contrastes(self):
+        """WCAG AA pour chaque préréglage, en clair et en sombre : 4,5 pour un texte, 3 pour un graphique."""
+        r = self.f.js("""
+          const {PRESETS} = await import('/js/noyau/theme.js');
+          const toile = document.createElement('canvas').getContext('2d', {willReadFrequently: true}), essai = document.body.appendChild(document.createElement('i'));
+          const lum = c => {
+            toile.clearRect(0, 0, 1, 1); toile.fillStyle = c; toile.fillRect(0, 0, 1, 1);
+            const [r, g, b] = [...toile.getImageData(0, 0, 1, 1).data].map(x => (x /= 255) <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          };
+          const couleur = n => { essai.style.color = `var(--${n})`; return getComputedStyle(essai).color; };
+          const contraste = (a, b) => { const [x, y] = [lum(couleur(a)), lum(couleur(b))].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+          const rates = [], racine = document.documentElement.dataset;
+          for (const theme of ['clair', 'sombre']) for (const [preset] of PRESETS) {
+            racine.theme = theme; racine.preset = preset || 'ocean';
+            const voir = (textes, fonds, mini) => { for (const a of textes) for (const b of fonds) { const c = contraste(a, b); if (c < mini) rates.push(`${theme} ${preset} ${a}/${b} ${c.toFixed(2)}`); } };
+            voir(['encre', 'doux', 'accent', 'gain', 'perte', 'alerte'], ['carte', 'fond', 'creux'], 4.5);
+            voir(['sur-accent'], ['accent'], 4.5);
+            voir(['cat-1', 'cat-2', 'cat-3', 'cat-4', 'cat-autre'], ['carte', 'fond', 'creux'], 3);
+          }
+          essai.remove(); delete racine.theme; delete racine.preset;
+          return rates;""")
+        self.assertEqual(r, [])
+
+    def test_themes(self):
+        """Le choix est repris dès l'ouverture, avant le premier affichage, et « automatique » ne laisse aucune trace."""
+        self.f.js("""const t = await import('/js/noyau/theme.js'); t.choisirTheme('sombre'); t.choisirPreset('foret');""")
+        self.f.ouvrir()
+        r = self.f.js("""
+          const fond = () => getComputedStyle(document.body).backgroundColor, t = await import('/js/noyau/theme.js');
+          const nuit = [document.documentElement.dataset.theme, t.preset(), fond(), document.querySelector('meta[name=theme-color]').content];
+          t.choisirTheme('clair'); t.choisirPreset('');
+          const jour = fond(); t.choisirTheme('');
+          return [nuit, jour, localStorage.theme ?? null, localStorage.preset ?? null];""")
+        self.assertEqual(r, [["sombre", "foret", "rgb(12, 18, 15)", "rgb(12, 18, 15)"], "rgb(247, 248, 249)", None, None])
+
+    def test_rubriques(self):
+        """Quatre rubriques et les réglages mènent à tout ; les anciennes adresses aussi ; un invité ne voit que ce qui lui est partagé."""
+        r = self.f.js("""
+          const {situer, rubriquesVues, vuesDe} = await import('/js/noyau/rubriques.js');
+          const ou = a => { const {rubrique, page, argument} = situer(a); return [rubrique, page, argument].join(' '); };
+          const vues = () => rubriquesVues().flatMap(r => vuesDe(r).map(([v]) => v));
+          const mien = [['', 'plan', 'comptes', 'comptes/connexions', 'budget/objectifs', 'budget/bilan', 'operations/Courses/12', 'outils/pret', 'bourse/MC.PA', 'nimporte'].map(ou), document.querySelectorAll('#onglets a').length];
+          const {E} = etat; etat.poserMode('reel');
+          etat.poserEtat({...E, invite: true, local: false});
+          const invite = [vues(), ['plan', 'patrimoine', 'bourse', 'reglages/connexions'].map(ou)];
+          etat.poserEtat(E); etat.poserMode('demo');
+          return [mien, invite];""")
+        self.assertEqual(r[0], [["accueil accueil ", "budget plan ", "patrimoine patrimoine ", "reglages reglages apparence", "budget plan ", "budget budget bilan",
+                                 "operations operations Courses/12", "budget outils pret", "patrimoine bourse MC.PA", "accueil accueil "], 4])
+        self.assertEqual(r[1], [["accueil", "operations", "flux", "comptes", "budget", "budget/reguliers", "budget/bilan", "reglages/appareils", "reglages/apparence"],
+                                ["accueil accueil ", "patrimoine comptes ", "accueil accueil ", "reglages reglages appareils"]])
+
+    def doigt(self, *points):
+        """Pose un doigt, le fait glisser, puis le lève."""
+        for i, (x, y) in enumerate(points):
+            self.f.ordre("Input.dispatchTouchEvent", self.f.session, type="touchMove" if i else "touchStart", touchPoints=[{"x": x, "y": y}])
+        self.f.ordre("Input.dispatchTouchEvent", self.f.session, type="touchEnd", touchPoints=[])
+
+    def test_balayage(self):
+        """Balayer change de vue ; défiler, partir du bord ou toucher une courbe ne le fait pas."""
+        self.f.taille(390, 844, True)
+        self.f.ordre("Emulation.setTouchEmulationEnabled", self.f.session, enabled=True)
+        self.addCleanup(self.f.ordre, "Emulation.setTouchEmulationEnabled", self.f.session, enabled=False)
+        ici = lambda: self.f.js("await pause(120); return location.hash")
+        glisser = lambda x0, x1, y0=220, y1=222: self.doigt(*[(x0 + (x1 - x0) * i / 6, y0 + (y1 - y0) * i / 6) for i in range(7)])
+        self.f.js("nav.aller('operations'); await pause(150)")
+        glisser(300, 100); self.assertEqual(ici(), "#trier")
+        glisser(100, 300); self.assertEqual(ici(), "#operations")
+        glisser(100, 300); self.assertEqual(ici(), "#operations")  # il n'y a rien avant la première vue
+        glisser(385, 150); self.assertEqual(ici(), "#operations")
+        glisser(200, 260, 700, 300); self.assertEqual(ici(), "#operations")
+        y = self.f.js("nav.aller('patrimoine'); await pause(200); scrollTo(0, 0); const r = page.querySelector('.figure').getBoundingClientRect(); return r.top + 60")
+        glisser(300, 100, y, y); self.assertEqual(ici(), "#patrimoine")
+
+    def test_noter(self):
+        """Noter une dépense : ouvrir, taper le montant, choisir un marchand, valider. Puis annuler."""
+        r = self.f.js("""
+          const bouton = t => [...document.querySelectorAll('#feuille button')].find(b => b.textContent.startsWith(t));
+          const combien = () => etat.E.operations.length, avant = combien();
+          document.querySelector('#noter').click();
+          const f = document.querySelector('#feuille'), somme = f.querySelector('[name=montant]');
+          const focus = document.activeElement === somme;
+          somme.value = '12,5'; somme.dispatchEvent(new Event('input'));
+          const texte = bouton('Noter').textContent.replace(/\\s/g, ' ');
+          f.querySelector('.puces-f button').click();
+          const nom = f.querySelector('[name=libelle]').value;
+          bouton('Noter').click(); await pause(600);
+          const o = etat.E.operations.find(o => o.saisie);
+          const apres = [f.open, combien() - avant, o.montant, o.nom === nom, document.querySelector('#message').textContent.startsWith('Noté')];
+          document.querySelector('#message button').click(); await pause(600);
+          return [focus, texte, apres, combien() - avant];""")
+        self.assertEqual(r, [True, "Noter − 12,50 €", [False, 1, -1250, True, True], 0])
+        self.assertEqual(self.f.erreurs, [])
 
     def test_calculs(self):
         """Un montant tapé se lit pareil dans la page et sur le serveur ; les partages tombent juste au centime."""
@@ -125,7 +233,7 @@ class Interface(unittest.TestCase):
     def test_mode_discret(self):
         """Montants masqués : plus un seul chiffre en euros sur les pages qui montrent tes comptes."""
         self.f.js("document.querySelector('#masquer').click()")
-        for p in ("accueil", "patrimoine", "operations", "budget", "budget/bilan", "budget/reguliers", "plan", "flux", "comptes"):
+        for p in ("accueil", "patrimoine", "operations", "budget", "budget/bilan", "budget/reguliers", "plan", "flux"):
             visibles = self.f.js(f"nav.aller('{p}'); await pause(250); return [...page.innerText.matchAll(/[^\\n]*\\d[\\s\\u202f\\u00a0]?€[^\\n]*/g)].map(x => x[0])")
             # Seuls restent des montants écrits d'avance dans les textes, les mêmes pour tout le monde.
             self.assertEqual([v for v in visibles if "50 € par mois" not in v], [], p)
@@ -189,6 +297,29 @@ class Interface(unittest.TestCase):
           b.focus(); b.click(); await pause(100);
           return [document.activeElement.textContent, document.activeElement.getAttribute('aria-pressed'), page.contains(b)];""")
         self.assertEqual(r, ["6 mois", "true", False])
+
+    def test_mes_donnees(self):
+        """Une base vide, puis un premier compte : chaque page s'ouvre, le compte s'ajoute, une dépense notée en change le solde."""
+        self.f.js("localStorage.mode = 'reel'")
+        self.f.ouvrir()
+        self.assertEqual(self.f.js("return [document.querySelector('#noter').hidden, page.querySelector('h1').textContent]"), [True, "Commence par ajouter un compte"])
+        for p in PAGES + ("reglages/connexions", "reglages/appareils", "reglages/sauvegarde"):
+            with self.subTest(page=p):
+                self.assertTrue(self.f.js(f"nav.aller('{p}'); await pause(80); return page.querySelector('h1').textContent"))
+        r = self.f.js("""
+          nav.aller('reglages/connexions'); await pause(150);
+          const f = page.querySelector('details.replie form').elements;
+          f.nom.value = 'Espèces'; f.type.value = 'courant'; f.solde.value = '50'; f.nom.form.requestSubmit(); await pause(500);
+          document.querySelector('#noter').click();
+          const s = document.querySelector('#feuille form').elements;
+          s.montant.value = '12,50'; s.libelle.value = 'Café'; s.montant.form.requestSubmit(); await pause(500);
+          const [c] = etat.E.comptes, [o] = etat.E.operations;
+          nav.aller('patrimoine'); await pause(200);
+          const texte = page.textContent.includes('Espèces');
+          await api.envoyer('supprimer', {id: c.id}); await nav.charger();
+          return [c.solde, o.cat, o.montant, texte, etat.E.comptes.length, etat.E.operations.length];""")
+        self.assertEqual(r, [3750, "Restaurants", -1250, True, 0, 0])
+        self.assertEqual(self.f.erreurs, [])
 
 
 if __name__ == "__main__":

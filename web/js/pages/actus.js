@@ -12,18 +12,18 @@ const aType = k => E.comptes.some(c => c.type === k),
   aDepense = k => E.depenses.some(c => c.nom === k);
 
 const SUJETS = {
-  livrets: ['Livrets et épargne', 's3', () => aType('epargne')],
-  bourse: ['Bourse et PEA', 's1', () => aType('placement')],
-  credit: ['Prêts et crédit', 's2', () => aType('pret')],
-  banques: ['Banques et arnaques', 's1', () => aType('courant')],
-  conso: ['Prix et courses', 's2', () => aDepense('Courses')],
-  logement: ['Logement', 's1', () => aDepense('Logement')],
-  impots: ['Impôts', 's3'],
-  travail: ['Emploi et salaires', 's3'],
-  energie: ['Énergie', 's2'],
-  tech: ['Tech et IA', 's1'],
-  jeux: ['Jeux vidéo', 's2'],
-  crypto: ['Crypto', 's1'],
+  livrets: ['Livrets et épargne', 'cat-3', () => aType('epargne')],
+  bourse: ['Bourse et PEA', 'cat-1', () => aType('placement')],
+  credit: ['Prêts et crédit', 'cat-2', () => aType('pret')],
+  banques: ['Banques et arnaques', 'cat-1', () => aType('courant')],
+  conso: ['Prix et courses', 'cat-2', () => aDepense('Courses')],
+  logement: ['Logement', 'cat-1', () => aDepense('Logement')],
+  impots: ['Impôts', 'cat-3'],
+  travail: ['Emploi et salaires', 'cat-3'],
+  energie: ['Énergie', 'cat-2'],
+  tech: ['Tech et IA', 'cat-1'],
+  jeux: ['Jeux vidéo', 'cat-2'],
+  crypto: ['Crypto', 'cat-1'],
 };
 
 export const mesSujets = () => garde('sujets') || Object.keys(SUJETS).filter(k => SUJETS[k][2]?.());

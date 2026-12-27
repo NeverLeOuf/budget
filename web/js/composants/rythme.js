@@ -30,14 +30,14 @@ export function rythmeMois(hauteur = 230) {
     series: [
       {
         nom: maj(jour(E.mois + '-01', {month: 'long'})),
-        couleur: 'var(--s1)',
+        couleur: 'var(--cat-1)',
         epais: 2.5,
         pts: r.jours.map((v, i) => [t(i + 1), v]),
       },
-      {nom: 'Suite probable', couleur: 'var(--s1)', tirets: true, pts: estime},
+      {nom: 'Suite probable', couleur: 'var(--cat-1)', tirets: true, pts: estime},
       {
         nom: 'Un mois ordinaire',
-        couleur: 'var(--gris)',
+        couleur: 'var(--cat-autre)',
         pts: (r.habitude || []).slice(0, r.nb).map((v, i) => [t(i + 1), v]),
       },
     ],

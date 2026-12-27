@@ -91,7 +91,10 @@ function detailOp(o, apres) {
         onclick: agir(async () => {
           if (
             !confirm(
-              `Supprimer « ${o.nom} », ${euros(o.montant)}, de l’app ?\n\nÀ faire seulement si elle est comptée en trop : la banque n’est pas touchée et le solde ne change pas.`,
+              `Supprimer « ${o.nom} », ${euros(o.montant)}, de l’app ?` +
+                (o.saisie
+                  ? ''
+                  : '\n\nÀ faire seulement si elle est comptée en trop : la banque n’est pas touchée et le solde ne change pas.'),
             )
           )
             return;
@@ -206,6 +209,7 @@ function pageOperations(arg) {
           {},
           [
             o.compte,
+            o.saisie && 'notée à la main',
             o.origine !== undefined && !masque && prix(Math.abs(o.origine) / 100, o.devise),
             o.entier !== undefined && `ta part de ${euros(Math.abs(o.entier))}`,
             o.rembourse && 'rembourse ' + o.rembourse,
@@ -426,7 +430,7 @@ function pageOperations(arg) {
             barres(
               m,
               ['Par mois, clique pour filtrer'],
-              [l.length === 1 ? couleurDe(l[0]) : 'var(--s1)'],
+              [l.length === 1 ? couleurDe(l[0]) : 'var(--cat-1)'],
               x => euros(x, 0),
               k => {
                 quand = quand === k ? '' : k;
@@ -590,7 +594,7 @@ function pageOperations(arg) {
   barreEpingles();
   voir();
   return [
-    tete('Opérations', E.trier.n ? el('a.sec', {href: '#trier'}, `Trier (${E.trier.n})`) : null, exporter),
+    tete('Opérations', exporter),
     el(
       '.filtres',
       {},

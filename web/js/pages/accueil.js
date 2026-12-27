@@ -25,7 +25,7 @@ function detailAlerte(a) {
     double: () =>
       `${a.nom} : ${euros(a.montant)} prélevés deux fois autour du ${jour(a.date)}. Normal si tu as payé deux fois ; sinon, ouvre l’opération en trop pour la supprimer.`,
     inhabituel: () => `${a.nom} : ${euros(a.montant)} le ${jour(a.date)}.`,
-    ancien: () => `Il date du ${jour(a.date)}. À refaire dans Comptes.`,
+    ancien: () => `Il date du ${jour(a.date)}. À refaire dans Patrimoine.`,
     panne: () =>
       `Dernière lecture réussie le ${jour(a.date)}. Synchronise ou reconnecte la banque : d’ici là, tes chiffres sont incomplets.`,
     change: () =>
@@ -33,11 +33,11 @@ function detailAlerte(a) {
     source: () =>
       ({
         format: `L’app n’arrive plus à lire cette source : elle a sans doute changé. Tes soldes ne bougent pas en attendant une mise à jour de l’app.`,
-        acces: 'Reconnecte cette banque dans Comptes. D’ici là, tes chiffres sont incomplets.',
+        acces: 'Reconnecte cette banque dans Réglages. D’ici là, tes chiffres sont incomplets.',
         douteux:
-          'Un montant lu était peu crédible : il n’a pas été enregistré. Relance la lecture dans Comptes pour le vérifier.',
+          'Un montant lu était peu crédible : il n’a pas été enregistré. Relance la lecture dans Patrimoine pour le vérifier.',
       })[a.genre] || `${a.date ? `Dernière lecture réussie le ${jour(a.date)}. ` : ''}Tes derniers soldes sont gardés.`,
-    session: () => `À refaire avant le ${jour(a.date)} dans Comptes.`,
+    session: () => `À refaire avant le ${jour(a.date)} dans Réglages.`,
   }[a.type]();
 }
 
@@ -84,7 +84,7 @@ function aFaire() {
         a.titre,
         detailAlerte(a),
         ['session', 'panne', 'source'].includes(a.type)
-          ? '#comptes/connexions'
+          ? '#reglages/connexions'
           : a.type === 'hausse'
             ? '#budget/reguliers'
             : '#budget',
@@ -99,7 +99,7 @@ function aFaire() {
       }),
     ...E.alertes
       .filter(a => a.niveau === 'info')
-      .map(a => [a.titre, detailAlerte(a), a.type === 'ancien' ? '#comptes' : '#operations', 'Voir']),
+      .map(a => [a.titre, detailAlerte(a), a.type === 'ancien' ? '#patrimoine' : '#operations', 'Voir']),
   ];
   const li = ([t, d, h, a, grave]) =>
       el('li', {}, el('strong', {className: grave ? 'moins' : ''}, t), el('p', {}, d), el('a.vers', {href: h}, a)),
@@ -130,7 +130,7 @@ function aFaire() {
 function resteAVivre() {
   const v = E.vie;
   if (!v.possible)
-    return carte('Il manque ton solde', el('p', {}, 'Indique-le dans Comptes pour calculer ton reste à vivre.'));
+    return carte('Il manque ton solde', el('p', {}, 'Indique-le dans Patrimoine pour calculer ton reste à vivre.'));
   const fin = v.reste - v.rythme * v.jours; // ce qu'il restera au rythme habituel
   const etat =
     fin < 0
@@ -193,8 +193,8 @@ function courbeDuSolde(fin) {
     hauteur: 190,
     format: x => euros(x, 0),
     series: [
-      {nom: 'Solde de tes comptes courants', couleur: 'var(--s1)', pts: points(E.courbe.passe)},
-      {nom: estimation, couleur: 'var(--s2)', tirets: true, pts: points(E.courbe.futur)},
+      {nom: 'Solde de tes comptes courants', couleur: 'var(--cat-1)', pts: points(E.courbe.passe)},
+      {nom: estimation, couleur: 'var(--cat-2)', tirets: true, pts: points(E.courbe.futur)},
     ],
   });
 }
@@ -290,7 +290,7 @@ function resumePatrimoine() {
       '.parts',
       {},
       parts.map(([k, nom, c]) => ligne(nom, p[k], c)),
-      p.pret ? ligne('Reste à rembourser', p.pret, 'gris') : null,
+      p.pret ? ligne('Reste à rembourser', p.pret, 'cat-autre') : null,
     ),
   );
 }
@@ -332,11 +332,11 @@ function objectifs() {
         el('strong', {}, o.nom),
         el('span.doux', {}, `${euros(o.deja, 0)} sur ${euros(o.cible, 0)}`),
       ),
-      el('.rail', {}, jauge('objectif ' + o.id, (100 * o.deja) / o.cible, {style: 'background:var(--s3)'})),
+      el('.rail', {}, jauge('objectif ' + o.id, (100 * o.deja) / o.cible, {style: 'background:var(--cat-3)'})),
     );
   return carte(
     null,
-    entete('Objectifs', '#budget/objectifs', 'Gérer'),
+    entete('Objectifs', '#plan', 'Gérer'),
     E.objectifs.length ? E.objectifs.map(ligne) : el('p.doux', {}, 'Aucun objectif pour l’instant.'),
   );
 }

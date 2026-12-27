@@ -2,6 +2,24 @@
 
 La section du haut est publiée en release à chaque fusion dans `main`, si sa version ne l'est pas encore.
 
+## 1.7.0
+
+Quatrième étape vers la 2.0 : une app plus simple, pensée d'abord pour l'iPhone.
+
+### Nouveautés
+
+- **Quatre rubriques au lieu de dix pages** : Accueil, Opérations, Patrimoine et Budget, plus les Réglages. Patrimoine réunit tes comptes, la Bourse et les actus. Budget réunit le mois, les paiements à venir, le plan, les objectifs, le bilan et les outils. Tes anciens favoris marchent encore.
+- **Noter une dépense en quelques secondes** : le bouton + (ou la touche N) ouvre le clavier directement sur le montant et propose tes marchands habituels. Quand ta banque envoie la même opération, l'app la reconnaît et n'en garde qu'une.
+- **Gestes** : sur iPhone, balaie la page pour passer d'une vue à l'autre, et tire une fenêtre vers le bas pour la fermer.
+- **Thème et couleurs** : clair, sombre ou automatique, avec cinq ambiances dans Réglages, Apparence.
+- **Mode discret** : un appui sur l'œil cache les montants et floute maintenant les courbes.
+
+### Corrections
+
+- **Contrastes** : le vert et l'orange étaient trop pâles en mode clair. Chaque texte et chaque courbe respecte maintenant les seuils d'accessibilité, dans toutes les ambiances.
+- **Couleurs** : le vert, le rouge et l'orange d'alerte ne servent plus à distinguer des catégories.
+- **Compte en espèces** : son solde suit les opérations que tu y notes.
+
 ## 1.6.0
 
 Troisième étape vers la 2.0 : l'interface. Les pages gardent leur aspect, mais elles bougent mieux.

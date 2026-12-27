@@ -5,7 +5,9 @@
 <title>Mon Budget</title>
 <meta name="theme-color" content="#f7f8f9" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#0e1116" media="(prefers-color-scheme:dark)">
 <meta name="apple-mobile-web-app-title" content="Mon Budget"><meta name="referrer" content="no-referrer">
-<link rel="icon" href="/icone.svg"><link rel="apple-touch-icon" href="/icone-180.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="stylesheet" href="/style.css">
+<link rel="icon" href="/icone.svg"><link rel="apple-touch-icon" href="/icone-180.png"><link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/css/jetons.css"><link rel="stylesheet" href="/css/base.css"><link rel="stylesheet" href="/css/composants.css"><link rel="stylesheet" href="/css/pages.css"><link rel="stylesheet" href="/css/ecrans.css">
+<script src="/theme.js"></script>
 <!-- Tous les modules d'un coup : sans cela, le navigateur les découvrirait un étage après l'autre. -->
 <link rel="modulepreload" href="/js/app.js">
 <link rel="modulepreload" href="/js/composants/aires.js">
@@ -13,6 +15,8 @@
 <link rel="modulepreload" href="/js/composants/base.js">
 <link rel="modulepreload" href="/js/composants/comptes.js">
 <link rel="modulepreload" href="/js/composants/courbes.js">
+<link rel="modulepreload" href="/js/composants/discret.js">
+<link rel="modulepreload" href="/js/composants/feuille.js">
 <link rel="modulepreload" href="/js/composants/figure.js">
 <link rel="modulepreload" href="/js/composants/icones.js">
 <link rel="modulepreload" href="/js/composants/limites.js">
@@ -28,9 +32,12 @@
 <link rel="modulepreload" href="/js/noyau/dom.js">
 <link rel="modulepreload" href="/js/noyau/etat.js">
 <link rel="modulepreload" href="/js/noyau/format.js">
+<link rel="modulepreload" href="/js/noyau/gestes.js">
 <link rel="modulepreload" href="/js/noyau/navigation.js">
 <link rel="modulepreload" href="/js/noyau/rendu.js">
 <link rel="modulepreload" href="/js/noyau/reserve.js">
+<link rel="modulepreload" href="/js/noyau/rubriques.js">
+<link rel="modulepreload" href="/js/noyau/theme.js">
 <link rel="modulepreload" href="/js/pages/accueil.js">
 <link rel="modulepreload" href="/js/pages/actus.js">
 <link rel="modulepreload" href="/js/pages/associer.js">
@@ -38,10 +45,8 @@
 <link rel="modulepreload" href="/js/pages/bourse.js">
 <link rel="modulepreload" href="/js/pages/budget.js">
 <link rel="modulepreload" href="/js/pages/comptes.js">
-<link rel="modulepreload" href="/js/pages/comptes/appareils.js">
-<link rel="modulepreload" href="/js/pages/comptes/banques.js">
-<link rel="modulepreload" href="/js/pages/comptes/sauvegarde.js">
 <link rel="modulepreload" href="/js/pages/flux.js">
+<link rel="modulepreload" href="/js/pages/objectifs.js">
 <link rel="modulepreload" href="/js/pages/operations.js">
 <link rel="modulepreload" href="/js/pages/outils.js">
 <link rel="modulepreload" href="/js/pages/outils/achat.js">
@@ -51,7 +56,13 @@
 <link rel="modulepreload" href="/js/pages/patrimoine.js">
 <link rel="modulepreload" href="/js/pages/plan.js">
 <link rel="modulepreload" href="/js/pages/projection.js">
+<link rel="modulepreload" href="/js/pages/reglages.js">
+<link rel="modulepreload" href="/js/pages/reglages/appareils.js">
+<link rel="modulepreload" href="/js/pages/reglages/apparence.js">
+<link rel="modulepreload" href="/js/pages/reglages/banques.js">
+<link rel="modulepreload" href="/js/pages/reglages/sauvegarde.js">
 <link rel="modulepreload" href="/js/pages/reguliers.js">
+<link rel="modulepreload" href="/js/pages/saisir.js">
 <link rel="modulepreload" href="/js/pages/titre.js">
 <link rel="modulepreload" href="/js/pages/trier.js">
 <script type="module" src="/js/app.js"></script>
@@ -60,22 +71,16 @@
 <header>
   <strong class="marque">Mon Budget</strong>
   <button id="chercher" class="discret" aria-label="Rechercher"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13M15.500 15.500 20 20"/></svg><span>Rechercher</span><kbd>Ctrl K</kbd></button>
-  <nav id="onglets" aria-label="Pages">
+  <nav id="onglets" aria-label="Rubriques">
     <a href="#accueil"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg><span>Accueil</span></a>
-    <a href="#patrimoine"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M6 16l4-5 4 3 5-8M16 6h3v3"/></svg><span>Patrimoine</span></a>
     <a href="#operations"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4.500 6h.01M4.500 12h.01M4.500 18h.01"/></svg><span>Opérations</span></a>
+    <button id="noter" type="button" title="Raccourci : N" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Noter</span></button>
+    <a href="#patrimoine"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M6 16l4-5 4 3 5-8M16 6h3v3"/></svg><span>Patrimoine</span></a>
     <a href="#budget"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h9M5 17h5"/></svg><span>Budget</span></a>
-    <a href="#plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V5M6 5h11l-2.500 3.500L17 12H6"/></svg><span>Plan</span></a>
-    <a class="second" href="#flux"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6c8 0 8 12 16 12M4 18c3.500 0 5.500-2.300 7-5M20 6c-3 0-4.800 1.600-6.200 3.700"/></svg><span>Flux</span></a>
-    <a class="second" href="#comptes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v11H4zM4 11h16M8 15h3"/></svg><span>Comptes</span></a>
-    <hr>
-    <a class="second" href="#bourse"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l5-6 4 3 7-8M15 6h5v5"/></svg><span>Bourse</span></a>
-    <a class="second" href="#actus"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5zM8 9h8M8 13h8M8 16h4"/></svg><span>Actus</span></a>
-    <a class="second" href="#outils"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h8M17 8h2M5 16h2M11 16h8M15 6v4M9 14v4"/></svg><span>Outils</span></a>
-    <button id="plus" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg><span>Plus</span></button>
   </nav>
   <div class="bas">
     <button id="masquer" title="Raccourci : M" class="discret" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12c4-7 14-7 18 0-4 7-14 7-18 0zM12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5"/></svg><span>Masquer les montants</span></button>
+    <a id="regler" class="discret" href="#reglages" aria-label="Réglages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h8M17 8h2M5 16h2M11 16h8M15 6v4M9 14v4"/></svg><span>Réglages</span></a>
     <div class="choix" id="modes" role="group" aria-label="Données affichées">
       <button data-mode="reel">Mes données</button><button data-mode="demo">Exemple</button>
     </div>
@@ -85,5 +90,6 @@
 <div id="message" role="status" hidden></div>
 <div id="bulle" hidden></div>
 <dialog id="palette" aria-label="Recherche"></dialog>
+<dialog id="feuille" aria-labelledby="feuille-titre"></dialog>
 </body>
 </html>

@@ -1,57 +1,20 @@
 import {E, vue} from '../noyau/etat.js';
 import {el} from '../noyau/dom.js';
-import {jour, euros, LONG} from '../noyau/format.js';
-import {envoyer} from '../noyau/api.js';
-import {charger, dessiner} from '../noyau/navigation.js';
-import {agir} from '../composants/message.js';
+import {dessiner} from '../noyau/navigation.js';
 import {bloc, groupe, remplacer} from '../noyau/rendu.js';
-import {jauge, montant} from '../noyau/animation.js';
-import {
-  carte,
-  champ,
-  choixMois,
-  ecartPuce,
-  legendeFamilles,
-  ongletsDe,
-  replier,
-  segments,
-  tete,
-  tuile,
-  vide,
-} from '../composants/base.js';
+import {montant} from '../noyau/animation.js';
+import {carte, choixMois, ecartPuce, legendeFamilles, segments, tete, tuile, vide} from '../composants/base.js';
 import {ligneBudget} from '../composants/limites.js';
 import {rythmeMois, phraseRythme, marquants} from '../composants/rythme.js';
 import {reguliers} from './reguliers.js';
 import {bilanMois, bilanAnnee} from './bilan.js';
 
-const RUBRIQUES = [
-  ['', 'Ce mois-ci'],
-  ['reguliers', 'À venir'],
-  ['objectifs', 'Objectifs'],
-  ['bilan', 'Bilan'],
-];
-
-export const budget = demandee => {
-  if (!E.comptes.length) return vide();
-  const rubriques = RUBRIQUES.filter(([k]) => !E.invite || k !== 'objectifs');
-  const rubrique = rubriques.some(([k]) => k === demandee) ? demandee : '';
-  const onglets = bloc('onglets', () => ongletsDe('budget', rubriques, rubrique));
-  const pages = {
-    '': () => [bloc('tete', () => tete('Budget', choixMois())), onglets, ...ceMois()],
-    reguliers: () => [bloc('tete', () => tete('Budget')), onglets, ...reguliers()],
-    objectifs: () => [
-      bloc('tete', () => tete('Budget')),
-      onglets,
-      groupe('etroit', '.etroit', bloc('objectifs', objectifs)),
-    ],
-    bilan: () => [
-      bloc('tete', teteBilan),
-      onglets,
-      bloc('bilan', () => (vue.bilan === 'mois' ? bilanMois() : bilanAnnee())),
-    ],
-  };
-  return pages[rubrique]();
+const VUES = {
+  '': () => [bloc('tete', () => tete('Budget', choixMois())), ...ceMois()],
+  reguliers: () => [bloc('tete', () => tete('À venir')), ...reguliers()],
+  bilan: () => [bloc('tete', teteBilan), bloc('bilan', () => (vue.bilan === 'mois' ? bilanMois() : bilanAnnee()))],
 };
+export const budget = vueDemandee => (E.comptes.length ? (VUES[vueDemandee] || VUES[''])() : vide());
 
 function teteBilan() {
   const choix = [
@@ -136,82 +99,4 @@ function autresDepenses(ouverte, lister) {
         sans.map(c => el('option', {}, c)),
       ),
   );
-}
-
-// ---------- Objectifs ----------
-function objectifs() {
-  const liste = E.objectifs.map(o =>
-    el(
-      'div',
-      {style: 'margin-bottom:16px'},
-      el(
-        '.outils.entre',
-        {style: 'margin:0 0 4px'},
-        el(
-          'div',
-          {},
-          el('strong', {}, o.nom),
-          el('span.doux', {}, ` · ${euros(o.deja, 0)} sur ${euros(o.cible, 0)}, pour le ${jour(o.echeance, LONG)}`),
-        ),
-        el(
-          'button.lien',
-          {
-            onclick: agir(async () => {
-              if (confirm(`Supprimer l'objectif « ${o.nom} » ?`)) {
-                await envoyer('objectif-supprimer', {id: o.id});
-                await charger();
-              }
-            }),
-          },
-          'Supprimer',
-        ),
-      ),
-      el('.rail', {}, jauge('objectif ' + o.id, (100 * o.deja) / o.cible, {style: 'background:var(--s3)'})),
-      el(
-        'p.doux',
-        {style: 'margin-top:6px'},
-        o.reste
-          ? `Il faut ${euros(o.par_mois, 0)} par mois pendant ${o.mois} mois.${E.essentiel && o.par_mois > E.essentiel.revenus - E.essentiel.depenses ? ' C’est plus que ce que tu mets de côté en ce moment : repousse la date ou baisse le montant.' : ''}`
-          : 'Objectif atteint.',
-      ),
-    ),
-  );
-  const form = el(
-    'section',
-    {},
-    el(
-      'form.outils',
-      {
-        style: 'margin:0',
-        onsubmit: agir(async ev => {
-          const f = ev.target.elements;
-          await envoyer('objectif', {
-            nom: f.nom.value,
-            cible: f.cible.value,
-            deja: f.deja.value,
-            echeance: f.echeance.value,
-          });
-          await charger();
-        }),
-      },
-      champ('nom', {required: true, placeholder: 'ex. Permis'}, 'Nouvel objectif'),
-      champ('cible', {required: true, inputMode: 'decimal', placeholder: 'ex. 1500'}, 'Montant visé'),
-      champ('deja', {inputMode: 'decimal', placeholder: 'ex. 200'}, 'Déjà épargné'),
-      champ('echeance', {type: 'date', required: true}, 'Pour le'),
-      el('button.go', {}, 'Ajouter'),
-    ),
-  );
-  return liste.length
-    ? [carte('Tes objectifs', liste), replier('Nouvel objectif', 'Un montant à atteindre avant une date', form)]
-    : [
-        carte(
-          'Fixe ton premier objectif',
-          el(
-            'p.doux',
-            {},
-            'Un permis, un voyage, un matelas de sécurité : donne un montant et une date, l’app calcule combien mettre de côté chaque mois.',
-          ),
-        ),
-        form,
-      ];
 }

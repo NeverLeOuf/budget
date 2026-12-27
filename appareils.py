@@ -42,7 +42,7 @@ def associer(db, code, nom):
     with _verrou:
         if not _code or time.monotonic() > _code["fin"]:
             _code.clear()
-            raise Erreur("Ce code n'est plus valable. Affiches-en un nouveau sur le PC, dans Comptes.")
+            raise Erreur("Ce code n'est plus valable. Affiches-en un nouveau sur le PC, dans Réglages.")
         if not hmac.compare_digest(re.sub(r"\D", "", str(code)).encode(), _code["valeur"].encode()):
             _code["essais"] -= 1
             if not _code["essais"]:

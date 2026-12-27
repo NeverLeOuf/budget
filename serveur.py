@@ -38,10 +38,10 @@ from sources.marches import bce, presse
 
 PORT = int(os.environ.get("BUDGET_PORT", 8765))
 WEB = Path(__file__).resolve().parent / "web"
-FICHIERS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"), "/sw.js": ("sw.js", "text/javascript"), "/icone.svg": ("icone.svg", "image/svg+xml"),
+FICHIERS = {"/": ("index.html", "text/html"), "/theme.js": ("theme.js", "text/javascript"), "/sw.js": ("sw.js", "text/javascript"), "/icone.svg": ("icone.svg", "image/svg+xml"),
             "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"), "/icone-180.png": ("icone-180.png", "image/png"), "/icone-512.png": ("icone-512.png", "image/png"),
-            # Les modules de l'interface : la liste vient du dossier, jamais de l'adresse demandée.
-            **{f"/js/{f.relative_to(WEB / 'js').as_posix()}": (f"js/{f.relative_to(WEB / 'js').as_posix()}", "text/javascript") for f in sorted((WEB / "js").rglob("*.js"))}}
+            # Les modules et les feuilles de style : la liste vient du dossier, jamais de l'adresse demandée.
+            **{"/" + (f := p.relative_to(WEB).as_posix()): (f, genre) for d, genre in (("js", "text/javascript"), ("css", "text/css")) for p in sorted((WEB / d).rglob("*." + d))}}
 HOTES = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 VEILLE = 30 * 60  # arrêt automatique sans page ouverte
 PERMANENT = os.environ.get("BUDGET_PERMANENT") == "1"  # lancé par systemd : reste allumé et synchronise seul
@@ -150,13 +150,51 @@ def compter_titres(db, d):
 
 def supprimer_operation(db, d):
     """Cache une opération comptée en trop, ou la remet. Sans elle, une dépense qu'elle remboursait redevient entière."""
-    if not db.execute("UPDATE operations SET supprimee=? WHERE id=?", (None if d.get("remettre") else 1, d["id"])).rowcount:
+    voulu = None if d.get("remettre") else 1
+    op = db.execute("SELECT compte, montant, saisie, supprimee FROM operations WHERE id=?", (d["id"],)).fetchone()
+    if not op:
         raise Erreur("Opération introuvable.")
+    if op["supprimee"] == voulu:
+        return
+    db.execute("UPDATE operations SET supprimee=? WHERE id=?", (voulu, d["id"]))
+    if op["saisie"]:
+        bouger_solde(db, op["compte"], -op["montant"] if voulu else op["montant"])
+
+
+def bouger_solde(db, compte, montant):
+    """Un compte tenu à la main suit les opérations qu'on y note. Les autres ont le solde de leur banque : on n'y touche pas."""
+    db.execute("UPDATE comptes SET solde=COALESCE(solde,0)+?, solde_date=? WHERE id=? AND source='manuel'", (montant, date.today().isoformat(), compte))
+
+
+def saisir(db, d):
+    """Note une opération tout de suite. Quand la banque l'envoie à son tour, les deux n'en font qu'une (base.ajouter_operations)."""
+    somme = montant(d["montant"])
+    if not somme or somme < 0:
+        raise Erreur("Indique un montant plus grand que zéro.")
+    libelle = " ".join(str(d.get("libelle") or "").split())[:80]
+    categorie = d.get("categorie") or None
+    if categorie and categorie not in moteur.CATEGORIES:
+        raise Erreur("Catégorie inconnue.")
+    if not libelle and not categorie:
+        raise Erreur("Indique un nom ou une catégorie.")
+    try:
+        jour = date.fromisoformat(d.get("date") or date.today().isoformat())
+    except ValueError:
+        raise Erreur("Date illisible.")
+    if not 0 <= (date.today() - jour).days <= 366:
+        raise Erreur("La date doit être dans les douze derniers mois.")
+    if not db.execute("SELECT 1 FROM comptes WHERE id=? AND type IN ('courant','epargne')", (d["compte"],)).fetchone():
+        raise Erreur("Compte introuvable.")
+    signe = somme if d.get("sens") == "entree" else -somme
+    ident = db.execute("INSERT INTO operations(compte,date,libelle,montant,categorie,saisie) VALUES(?,?,?,?,?,?)",
+                       (d["compte"], jour.isoformat(), libelle or categorie, signe, categorie, date.today().isoformat())).lastrowid
+    bouger_solde(db, d["compte"], signe)
+    return {"id": ident}
 
 
 LOCALES = {
     "operation-supprimer": supprimer_operation, "titres-patrimoine": compter_titres,
-    "note": noter,
+    "note": noter, "saisir": saisir,
     "plan": regler_plan,
     "classer": classer, "budget": budget, "objectif": objectif, "suivre": suivre, "position": position,
     "objectif-supprimer": lambda db, d: db.execute("DELETE FROM objectifs WHERE id=?", (d["id"],)) and None,
@@ -281,7 +319,10 @@ def action(nom, db, d):
             actualiser_changes(force=True)
         return {}
     if nom == "supprimer":
-        with db.ecriture():  # seulement les comptes sans opérations : saisis à la main ou lus sur le site
+        with db.ecriture():  # seulement les comptes saisis à la main, avec ce qu'on y a noté, ou lus sur le site s'ils n'ont pas d'opération
+            notees = "SELECT id FROM operations WHERE saisie IS NOT NULL AND compte IN (SELECT id FROM comptes WHERE id=? AND source='manuel')"
+            db.execute(f"UPDATE operations SET rembourse=NULL WHERE rembourse IN ({notees})", (d["id"],))
+            db.execute(f"DELETE FROM operations WHERE id IN ({notees})", (d["id"],))
             db.execute("DELETE FROM comptes WHERE id=? AND source IN ('manuel','web') "
                        "AND id NOT IN (SELECT compte FROM operations)", (d["id"],))
         return {}
