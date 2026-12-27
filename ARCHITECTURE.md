@@ -33,7 +33,9 @@ web/
     noyau/               ✓   etat.js, rendu.js (mise à jour ciblée), animation.js, api.js, navigation.js, format.js
     composants/          ✓   courbes, barres, listes de comptes, fenêtres, messages
     pages/               ✓   un fichier par page
-  css/                     chantier 4 : jetons.css, base.css, composants.css, themes.css
+    noyau/rubriques.js   ✓   les rubriques et leurs vues : menu, onglets, balayage et recherche en découlent
+  css/                   ✓ jetons.css (les seules valeurs permises, et les préréglages), base, composants, pages, ecrans
+  theme.js               ✓ pose le thème choisi avant le premier affichage
 tests*.py                ✓ un fichier par partie, dont l'interface dans un vrai navigateur (tests_interface.py)
 ```
 
@@ -55,12 +57,20 @@ Si un autre programme écrit dans la base, `PRAGMA data_version` le révèle et 
 
 Deux règles en découlent. Lire `E` et `vue` dans le bloc, jamais avant : une valeur lue dehors ne le ferait pas refaire. Déclarer un nouveau module dans `index.html` et `sw.js` ; un test le vérifie.
 
+## Une opération notée à la main
+
+Elle porte sa date de saisie dans `operations.saisie`. Quand la banque envoie la même (même compte, même montant, de deux jours avant à dix jours après la date notée), `base.ajouter_operations` complète la ligne au lieu d'en ajouter une : date et libellé de la banque, catégorie et note de l'utilisateur. Un compte tenu à la main voit son solde suivre ; celui d'une banque garde le solde de la banque.
+
+## Couleurs
+
+Trois familles qui ne se mélangent pas : l'accent (choisi, cliquable), le sens (`--gain`, `--perte`, `--alerte`) et les catégories (`--cat-1` à `--cat-4`, `--cat-autre`). Un préréglage change l'accent et les surfaces, jamais le sens ni les catégories. Les tests refusent un contraste sous 4,5 pour un texte et sous 3 pour un graphique, dans chaque préréglage, en clair et en sombre.
+
 ## Brancher une source
 
 Une source ne touche jamais à la base : elle rend ce qu'elle a lu, ou lève une erreur du contrat. Le genre de l'erreur décide de la suite : une fenêtre fermée ou une limite de demandes ne compte pas comme une panne, un site qui a changé de forme est signalé tout de suite, un réseau muet après une journée.
 
 - **Un agrégateur (Powens, Bridge)** : écrire une classe `Agregateur` (six méthodes), l'ajouter à `AGREGATEURS`, et changer `PAR_DEFAUT` pour les nouvelles connexions. Chaque accès garde le nom du service qui l'a ouvert : les banques déjà connectées continuent avec le leur. À écrire à ce moment-là, car cela dépend des identifiants du service choisi : reconnaître un compte déjà connu quand sa banque passe d'un service à l'autre, sinon il apparaîtrait deux fois.
-- **Une banque lue dans son site** : un `SiteBancaire` avec son script, ajouté à `SITES`, et son bouton dans `web/js/pages/comptes/banques.js`.
+- **Une banque lue dans son site** : un `SiteBancaire` avec son script, ajouté à `SITES`, et son bouton dans `web/js/pages/reglages/banques.js`.
 - **Des cours de secours** : une classe `Marche` ajoutée à `Cours(Yahoo(), …)`. Elle sert dès que la précédente échoue.
 
 ## Vers plusieurs utilisateurs

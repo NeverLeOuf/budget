@@ -24,7 +24,7 @@ export function associerEcran() {
       el(
         'p',
         {},
-        'Ouvre Mon Budget sur un appareil déjà associé (ou sur le PC fixe), puis Comptes, puis « Associer un appareil ». Pour une app hébergée, le premier code s’affiche à la fin de l’installation.',
+        'Ouvre Mon Budget sur un appareil déjà associé (ou sur le PC fixe), puis Réglages, « Appareils et partage », puis « Associer un appareil ». Pour une app hébergée, le premier code s’affiche à la fin de l’installation.',
       ),
       el(
         'form.outils',

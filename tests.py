@@ -15,7 +15,7 @@ from sources.contrat import Erreur, Limite
 from sources.marches import bce, presse
 from moteur import previsions
 from tests_interface import Interface
-from tests_moteur import Connexions, Incremental, Migrations
+from tests_moteur import Connexions, Incremental, Migrations, Saisie
 from tests_sources import Banques, Marches, Sante
 
 AUJ = date(2026, 12, 23)

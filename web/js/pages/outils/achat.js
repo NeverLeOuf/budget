@@ -49,8 +49,8 @@ export function acheter() {
         el('.geant', {style: 'font-size:38px;margin:10px 0 4px'}, titre),
         el('p', {}, txt),
         duel([
-          ['Par jour, sans cet achat', Math.max(0, v.par_jour), euros(Math.max(0, v.par_jour), 0), 'var(--s1)'],
-          ['Par jour, après l’achat', Math.max(0, pj), euros(Math.max(0, pj), 0), 'var(--s2)'],
+          ['Par jour, sans cet achat', Math.max(0, v.par_jour), euros(Math.max(0, v.par_jour), 0), 'var(--cat-1)'],
+          ['Par jour, après l’achat', Math.max(0, pj), euros(Math.max(0, pj), 0), 'var(--cat-2)'],
         ]),
         el(
           '.chiffres',

@@ -74,7 +74,7 @@ function parMois(F) {
     vue.periode = 'mois';
     allerMois(m);
   };
-  const couleurs = ['var(--s3)', 'var(--s1)'];
+  const couleurs = ['var(--cat-3)', 'var(--cat-1)'];
   return carte(
     'Mois par mois',
     barres(F.mois, ['Revenus', 'Dépenses'], couleurs, x => euros(x, 0), choisir, 380),

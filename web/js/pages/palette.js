@@ -2,7 +2,10 @@ import {E, masque, mode, vue} from '../noyau/etat.js';
 import {$, el} from '../noyau/dom.js';
 import {court, euros} from '../noyau/format.js';
 import {lire} from '../noyau/api.js';
-import {basculer, POUR_INVITE, dessiner, allerTitre} from '../noyau/navigation.js';
+import {allerTitre, basculer, dessiner, peutNoter} from '../noyau/navigation.js';
+import {nomDe, rubriquesVues, vuesDe} from '../noyau/rubriques.js';
+import {saisir} from './saisir.js';
+import {basculerDiscret} from '../composants/discret.js';
 import {OUTILS} from './outils.js';
 
 // ---------- Recherche partout (Ctrl K) ----------
@@ -19,31 +22,19 @@ export function ouvrirPalette() {
         .replace(/[\u0300-\u036f]/g, '')
         .toLowerCase();
   const fixes = [
-    ...[...document.querySelectorAll('#onglets a:not([hidden])')].map(a => [
-      a.textContent.trim(),
-      'Page',
-      aller(a.hash),
-      a.hash.slice(1),
-    ]),
-    ['Connecter une banque, importer un fichier', 'Page', aller('comptes/connexions')],
-    ['iPhone, Mac et autres appareils', 'Page', aller('comptes/appareils')],
-    ...(E.local ? [['Sauvegarder mes données', 'Page', aller('comptes/sauvegarde')]] : []),
-    ['Trier mes dépenses', 'Page', aller('trier')],
-    ...Object.entries(OUTILS).map(([k, o]) => [o[0], 'Outil · ' + o[1], aller('outils/' + k)]),
-    [masque ? 'Afficher les montants' : 'Masquer les montants', 'Action', () => $('#masquer').click()],
+    ...(peutNoter() ? [['Noter une opération', 'Action', saisir]] : []),
+    ...rubriquesVues().flatMap(r =>
+      vuesDe(r).map(([v, nom]) => [v === r ? nomDe(r) : nom, v === r ? 'Page' : 'Page · ' + nomDe(r), aller(v)]),
+    ),
+    ...(E.invite ? [] : Object.entries(OUTILS).map(([k, o]) => [o[0], 'Outil · ' + o[1], aller('outils/' + k)])),
+    [masque ? 'Afficher les montants' : 'Masquer les montants', 'Action', basculerDiscret],
     [
       mode === 'demo' ? 'Voir mes données' : 'Voir l’exemple',
       'Action',
       () => basculer(mode === 'demo' ? 'reel' : 'demo'),
     ],
     ...E.categories.map(c => [c, 'Catégorie', aller('operations/' + encodeURIComponent(c))]),
-  ].filter(
-    f =>
-      !E.invite ||
-      f[1] === 'Catégorie' ||
-      f[0].endsWith('les montants') ||
-      (f[1] === 'Page' && POUR_INVITE.includes(f[3])),
-  );
+  ].filter(f => !E.invite || !/l’exemple|mes données/.test(f[0]));
   let n = 0,
     minuteur,
     l = [],

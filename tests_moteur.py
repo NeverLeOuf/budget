@@ -238,5 +238,70 @@ class Incremental(unittest.TestCase):
                 neuve.close()
 
 
+class Saisie(unittest.TestCase):
+    """Une opération notée à la main, puis confirmée par la banque : comptée une fois, et une seule."""
+    def setUp(self):
+        self.db = nouvelle()
+        self.addCleanup(self.db.close)
+
+    def saisir(self, **d):
+        return serveur.action("saisir", self.db, {"compte": "a", "montant": "12,50", "libelle": "Chez Zoé", **d})["id"]
+
+    def ops(self, montant=-1250):
+        return [o for o in moteur.charger(self.db) if o["montant"] == montant]
+
+    def banque(self, n, libelle="CARTE SARL ZLT", montant=-1250):
+        with self.db.ecriture():
+            return base.ajouter_operations(self.db, "a", [(jour(n), libelle, montant)], jour(30))
+
+    def test_confirmee(self):
+        i = self.saisir(date=jour(3), categorie="Restaurants")
+        self.assertTrue(self.ops()[0]["saisie"])
+        for _ in range(2):  # la synchro suivante la reconnaît aussi
+            self.assertEqual(self.banque(1), 0)
+            o, = self.ops()
+            self.assertEqual((o["id"], o["date"], o["libelle"], o["cat"], o["note"], o["saisie"]), (i, jour(1), "CARTE SARL ZLT", "Restaurants", "Chez Zoé", None))
+
+    def test_meme_jour(self):
+        self.saisir()
+        self.assertEqual((self.banque(0), len(self.ops())), (0, 1))
+        self.assertIsNone(self.ops()[0]["saisie"])
+
+    def test_deux_achats(self):
+        """Deux achats du même prix, un seul noté : la banque ajoute l'autre."""
+        self.saisir(date=jour(1))
+        with self.db.ecriture():
+            self.assertEqual(base.ajouter_operations(self.db, "a", [(jour(1), "CARTE X", -1250), (jour(0), "CHEZ ZOE", -1250)], jour(30)), 1)
+        self.assertEqual(len(self.ops()), 2)
+
+    def test_autre_montant(self):
+        self.saisir()
+        self.assertEqual(self.banque(0, montant=-1251), 1)
+        self.saisir(date=jour(25), libelle="Ancienne")
+        self.assertEqual(self.banque(5), 1)  # trop loin : ce n'est pas elle
+
+    def test_soldes(self):
+        """Le compte d'une banque garde le solde de la banque ; un compte tenu à la main suit ce qu'on y note."""
+        solde = lambda c: self.db.execute("SELECT solde FROM comptes WHERE id=?", (c,)).fetchone()[0]
+        self.saisir()
+        self.assertEqual(solde("a"), 100000)
+        serveur.action("ajouter", self.db, {"nom": "Espèces", "type": "courant", "solde": "50"})
+        c = self.db.execute("SELECT id FROM comptes WHERE source='manuel'").fetchone()[0]
+        i = self.saisir(compte=c)
+        self.saisir(compte=c, sens="entree", montant="20", libelle="", categorie="Revenus")
+        self.assertEqual(solde(c), 5750)
+        for d, attendu in (({}, 7000), ({}, 7000), ({"remettre": True}, 5750)):
+            serveur.action("operation-supprimer", self.db, {"id": i, **d})
+            self.assertEqual(solde(c), attendu)
+        serveur.action("supprimer", self.db, {"id": c})
+        self.assertEqual(self.db.execute("SELECT count(*) FROM operations WHERE compte=?", (c,)).fetchone()[0], 0)
+
+    def test_refus(self):
+        for d in ({"montant": "0"}, {"montant": "-5"}, {"montant": ""}, {"montant": "abc"}, {"libelle": " "}, {"categorie": "Rien"}, {"date": jour(-1)}, {"date": "hier"}, {"compte": "x"}):
+            with self.assertRaises((Erreur, ValueError), msg=d):
+                self.saisir(**d)
+        self.assertEqual(self.ops(), [])
+
+
 if __name__ == "__main__":
     unittest.main(warnings="ignore")

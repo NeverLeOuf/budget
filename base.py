@@ -52,7 +52,7 @@ def _deplacee(db, compte, date, libelle, montant, groupes, depuis, jusqua):
     la banque renvoie : deux vrais achats identiques y figurent tous les deux."""
     j = Jour.fromisoformat(date)
     proches = {}
-    for r in db.execute("SELECT id, date, libelle, supprimee FROM operations WHERE compte=? AND montant=? AND date<>? AND date BETWEEN ? AND ?",
+    for r in db.execute("SELECT id, date, libelle, supprimee FROM operations WHERE compte=? AND montant=? AND saisie IS NULL AND date<>? AND date BETWEEN ? AND ?",
                         (compte, montant, date, max(depuis, (j - timedelta(days=5)).isoformat()), min(jusqua, (j + timedelta(days=5)).isoformat()))):
         proches.setdefault(r["date"], []).append(r)
     for autre in sorted(proches, key=lambda d: abs((Jour.fromisoformat(d) - j).days)):
@@ -60,6 +60,16 @@ def _deplacee(db, compte, date, libelle, montant, groupes, depuis, jusqua):
             for r in proches[autre]:
                 if not r["supprimee"] and cle_marchand(r["libelle"]) == cle_marchand(libelle):
                     return r["id"]
+
+
+def _notee(db, compte, date, libelle, montant):
+    """L'opération notée à la main que la banque confirme : même compte, même montant, quelques jours d'écart.
+
+    Entre plusieurs, le même marchand passe d'abord, puis la date la plus proche. Une banque date souvent après l'achat, rarement avant."""
+    j = Jour.fromisoformat(date)
+    l = db.execute("SELECT id, date, libelle, note FROM operations WHERE compte=? AND montant=? AND saisie IS NOT NULL AND supprimee IS NULL AND date BETWEEN ? AND ?",
+                   (compte, montant, (j - timedelta(days=10)).isoformat(), (j + timedelta(days=2)).isoformat())).fetchall()
+    return min(l, key=lambda r: (cle_marchand(r["libelle"]) != cle_marchand(libelle), abs((Jour.fromisoformat(r["date"]) - j).days), r["id"]), default=None)
 
 
 def ajouter_operations(db, compte, operations, depuis=None):
@@ -82,13 +92,18 @@ def ajouter_operations(db, compte, operations, depuis=None):
     ajoutees = 0
     for (date, montant), libelles in groupes.items():
         connus = [r[0] for r in db.execute(
-            "SELECT libelle FROM operations WHERE compte=? AND date=? AND montant=?",
+            "SELECT libelle FROM operations WHERE compte=? AND date=? AND montant=? AND saisie IS NULL",
             (compte, date, montant))]
         manque = len(libelles) - len(connus)
         for deja in connus:
             if deja in libelles:
                 libelles.remove(deja)
         for libelle in libelles[:max(0, manque)]:
+            if notee := _notee(db, compte, date, libelle, montant):
+                # La banque a raison sur la date et le libellé ; ta catégorie reste, et ton nom devient une note si elle n'en avait pas.
+                note = notee["note"] or (notee["libelle"] if cle_marchand(notee["libelle"]) != cle_marchand(libelle) else None)
+                db.execute("UPDATE operations SET date=?, libelle=?, note=?, saisie=NULL WHERE id=?", (date, libelle, note, notee["id"]))
+                continue
             if ident := _deplacee(db, compte, date, libelle, montant, recues, depuis, jusqua):
                 db.execute("UPDATE operations SET date=? WHERE id=?", (date, ident))
                 continue

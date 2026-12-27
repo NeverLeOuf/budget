@@ -7,6 +7,7 @@ import {jauge, montant} from '../noyau/animation.js';
 import {charger, defiler} from '../noyau/navigation.js';
 import {agir, dire} from '../composants/message.js';
 import {vide, tete, carte} from '../composants/base.js';
+import {objectifs} from './objectifs.js';
 import {effortDe, effortMax, garderPlan, projection, projeterEffort} from './projection.js';
 
 // Chaque étape : [nom court, titre si c'est la prochaine, explication, action].
@@ -151,29 +152,29 @@ function repartir(p, effort) {
     voulu = E.objectifs.reduce((a, o) => a + (o.reste ? o.par_mois : 0), 0),
     l = [];
   if (!effort) return l;
-  if (avance && p.dette) return [['Remboursement du crédit', effort, 's2', 'jusqu’à ce qu’il soit soldé']];
+  if (avance && p.dette) return [['Remboursement du crédit', effort, 'cat-2', 'jusqu’à ce qu’il soit soldé']];
   const obj = Math.min(voulu, manque ? Math.round(effort * 0.3) : effort);
   let reste = effort - obj;
   if (manque) {
-    l.push(['Matelas de sécurité', reste, 's3', reste ? `atteint vers ${dansMois(Math.ceil(manque / reste))}` : '']);
+    l.push(['Matelas de sécurité', reste, 'cat-3', reste ? `atteint vers ${dansMois(Math.ceil(manque / reste))}` : '']);
     reste = 0;
   }
   if (obj)
     l.push([
       'Objectifs',
       obj,
-      's2',
+      'cat-2',
       obj < voulu ? `il faudrait ${euros(voulu, 0)} pour tous les tenir` : 'tous tenus dans les temps',
     ]);
-  if (reste) l.push(['Long terme', reste, 's1', 'argent dont tu n’as pas besoin avant 8 ans']);
+  if (reste) l.push(['Long terme', reste, 'cat-1', 'argent dont tu n’as pas besoin avant 8 ans']);
   return l;
 }
 
 export const plan = () => {
   if (!E.comptes.length) return vide();
-  if (!E.plan) return [bloc('tete', () => tete('Plan')), bloc('attente', patience)];
+  if (!E.plan) return [bloc('tete', () => tete('Plan et objectifs')), bloc('attente', patience), lesObjectifs()];
   return [
-    bloc('tete', () => tete('Plan')),
+    bloc('tete', () => tete('Plan et objectifs')),
     bloc('fiable', () => !E.plan.fiable && aClasser()),
     groupe(
       'colonnes',
@@ -181,10 +182,12 @@ export const plan = () => {
       groupe('gauche', 'div', bloc('etape', prochaine), bloc('effort', effortMensuel), bloc('precisions', precisions)),
       groupe('droite', 'div', bloc('chemin', chemin)),
     ),
+    lesObjectifs(),
     bloc('projection', () => projection()),
     bloc('note', () => el('p.doux', {}, NOTE)),
   ];
 };
+const lesObjectifs = () => groupe('objectifs', 'div', bloc('objectifs', objectifs));
 const NOTE =
   'Des repères généraux calculés sur tes comptes, pas un conseil personnalisé. Aucun produit n’est recommandé.';
 
@@ -192,7 +195,7 @@ const patience = () =>
   carte(
     'Encore un peu de patience',
     el('p', {}, 'Il faut au moins un mois complet d’opérations pour calculer ton plan.'),
-    el('a.go', {href: '#comptes/connexions'}, 'Connecter une banque'),
+    el('a.go', {href: '#reglages/connexions'}, 'Connecter une banque'),
   );
 const aClasser = () =>
   el(

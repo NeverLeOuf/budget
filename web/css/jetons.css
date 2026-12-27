@@ -1,0 +1,110 @@
+/* Les seules valeurs permises ailleurs. Une règle qui a besoin d'une autre taille, d'un autre rayon ou d'une autre couleur
+   commence par ici. Un test mesure les contrastes de chaque préréglage, en clair et en sombre. */
+:root {
+  color-scheme: light dark;
+
+  /* Textes : sept tailles */
+  --police: 'Adwaita Sans', 'Inter', system-ui, 'Noto Sans', sans-serif;
+  --texte-xs: 12px;
+  --texte-s: 14px;
+  --texte-m: 16px;
+  --texte-l: 18px;
+  --texte-xl: 22px;
+  --texte-xxl: 28px;
+  --texte-geant: clamp(36px, 3.6vw, 48px);
+
+  /* Rayons d'angle : jauge, commande, encart, carte, cercle */
+  --rayon-s: 4px;
+  --rayon-m: 8px;
+  --rayon-l: 12px;
+  --rayon-xl: 16px;
+  --rayon-rond: 50%;
+
+  /* Espacements : multiples de 4 */
+  --e1: 4px;
+  --e2: 8px;
+  --e3: 12px;
+  --e4: 16px;
+  --e5: 20px;
+  --e6: 24px;
+  --e7: 32px;
+  --e8: 48px;
+}
+
+:root,
+[data-preset='ocean'] {
+  /* Surfaces et textes */
+  --fond: light-dark(#f7f8f9, #0e1116);
+  --carte: light-dark(#fff, #15191f);
+  --creux: light-dark(#eef1f3, #20262e);
+  --barre: light-dark(#f0f2f4, #0a0d11);
+  --encre: light-dark(#10202b, #f1f5f8);
+  --doux: light-dark(#4d5c67, #adbac4);
+  --trait: light-dark(#e4e8ec, #262d36);
+  --trait-fort: light-dark(#8a97a1, #66747e);
+  --ombre: 0 1px 2px light-dark(#10202b0d, #0000);
+  --ombre-haute: 0 8px 30px #0005;
+  --voile: #0007;
+
+  /* L'accent : ce qui est choisi, cliquable ou mis en avant. Lisible comme texte. */
+  --accent: light-dark(#1c68c6, #5aa9f7);
+  --sur-accent: light-dark(#fff, #0e1116);
+  --lien: var(--accent);
+
+  /* Sens : un gain, une perte, une alerte. Jamais pour distinguer des catégories. */
+  --gain: light-dark(#006c10, #53c556);
+  --perte: light-dark(#b3201f, #ff8f8f);
+  --alerte: light-dark(#a84300, #ffa057);
+
+  /* Catégories et séries d'un graphique. Jamais pour dire si c'est bien ou mal. */
+  --cat-1: light-dark(#1f6fd0, #4a9bf0);
+  --cat-2: light-dark(#c84e0c, #ee7435);
+  --cat-3: light-dark(#007f64, #00a888);
+  --cat-4: light-dark(#a23f8f, #c273d0);
+  --cat-autre: light-dark(#687681, #7f8f9b);
+}
+
+/* Le choix de l'utilisateur passe avant celui du système. */
+:root[data-theme='clair'] {
+  color-scheme: light;
+}
+:root[data-theme='sombre'] {
+  color-scheme: dark;
+}
+
+/* ---------- Préréglages : un accent et des surfaces assorties. Sens et catégories ne changent pas. ---------- */
+[data-preset='foret'] {
+  --fond: light-dark(#f5f8f5, #0c120f);
+  --carte: light-dark(#fff, #131a16);
+  --creux: light-dark(#e9f0eb, #1d2721);
+  --barre: light-dark(#edf3ee, #090e0b);
+  --trait: light-dark(#dfe8e1, #24302a);
+  --accent: light-dark(#0b7053, #45c79b);
+}
+[data-preset='prune'] {
+  --fond: light-dark(#faf7fa, #120e14);
+  --carte: light-dark(#fff, #1a151d);
+  --creux: light-dark(#f3ecf4, #282030);
+  --barre: light-dark(#f5eff6, #0d0a0f);
+  --trait: light-dark(#ebe0ed, #30273a);
+  --accent: light-dark(#8638a4, #cf95e6);
+}
+[data-preset='argile'] {
+  --fond: light-dark(#faf7f3, #13100d);
+  --carte: light-dark(#fffefc, #1b1713);
+  --creux: light-dark(#f3ede5, #29231d);
+  --barre: light-dark(#f5efe7, #0e0b09);
+  --trait: light-dark(#ebe2d7, #332c24);
+  --accent: light-dark(#99430f, #f2a26c);
+}
+[data-preset='contraste'] {
+  --fond: light-dark(#fff, #000);
+  --carte: light-dark(#fff, #000);
+  --creux: light-dark(#ececec, #1c1c1c);
+  --barre: light-dark(#fff, #000);
+  --encre: light-dark(#000, #fff);
+  --doux: light-dark(#333, #dcdcdc);
+  --trait: light-dark(#767676, #8a8a8a);
+  --trait-fort: light-dark(#333, #ccc);
+  --accent: light-dark(#0a47a1, #8cc4ff);
+}

@@ -181,10 +181,10 @@ function resultat({depart, effort, annees, part}) {
       date: anMois,
       bande: incertain ? res.map(([an, b, , h]) => [quand(an), b, h]) : null,
       series: [
-        {nom: 'Au milieu', couleur: 'var(--s1)', pts: res.map(r => [quand(r[0]), r[2]])},
+        {nom: 'Au milieu', couleur: 'var(--cat-1)', pts: res.map(r => [quand(r[0]), r[2]])},
         {
           nom: 'Ce que tu as mis',
-          couleur: 'var(--s2)',
+          couleur: 'var(--cat-2)',
           tirets: true,
           pts: res.map(r => [quand(r[0]), depart + 12 * effort * r[0]]),
         },

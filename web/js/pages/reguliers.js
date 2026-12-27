@@ -170,10 +170,12 @@ function troisMois() {
         series: [
           {
             nom: x ? 'Avec ce changement' : 'Solde estimé',
-            couleur: 'var(--s1)',
+            couleur: 'var(--cat-1)',
             pts: pts.map(v => [temps(v[0]), v[1]]),
           },
-          x ? {nom: 'Sans', couleur: 'var(--gris)', tirets: true, pts: p.pts.map(v => [temps(v[0]), v[1]])} : {pts: []},
+          x
+            ? {nom: 'Sans', couleur: 'var(--cat-autre)', tirets: true, pts: p.pts.map(v => [temps(v[0]), v[1]])}
+            : {pts: []},
         ],
       }),
     );

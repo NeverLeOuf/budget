@@ -87,7 +87,7 @@ export function courbes({
       const pose = pts => pts.map(p => [x(p[0]), y(p[1])]);
       const formes = []; // [ligne à l'écran, tracer(points)] : ce qui se transforme quand les données changent
       if (bande) {
-        const zone = s('path', {fill: 'var(--s1)', opacity: 0.16});
+        const zone = s('path', {fill: 'var(--cat-1)', opacity: 0.16});
         const bornes = {bas: pose(bande), haut: pose(bande.map(p => [p[0], p[2]]))};
         const tracer = () => zone.setAttribute('d', surface(bornes.haut, bornes.bas));
         tracer();

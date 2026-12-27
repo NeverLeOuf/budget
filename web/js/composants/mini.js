@@ -18,7 +18,7 @@ export function mini(vals, hausse, L = 96, H = 30) {
     s('path', {
       d,
       fill: 'none',
-      stroke: hausse ? 'var(--plus)' : 'var(--moins)',
+      stroke: hausse ? 'var(--gain)' : 'var(--perte)',
       'stroke-width': 1.75,
       'stroke-linejoin': 'round',
     }),

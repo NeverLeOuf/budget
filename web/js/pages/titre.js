@@ -71,8 +71,8 @@ function fiche(d) {
           format: v => pct(v / 100 - 1),
           axe: v => pct(v / 100 - 1, 0),
           series: [
-            {nom: d.nom, couleur: 'var(--s1)', pts: pts.map(p => [p[0] * 1e3, (p[1] / pts[0][1]) * 100])},
-            {nom: d.indice.nom, couleur: 'var(--s2)', pts: ind.map(p => [p[0] * 1e3, (p[1] / ind[0][1]) * 100])},
+            {nom: d.nom, couleur: 'var(--cat-1)', pts: pts.map(p => [p[0] * 1e3, (p[1] / pts[0][1]) * 100])},
+            {nom: d.indice.nom, couleur: 'var(--cat-2)', pts: ind.map(p => [p[0] * 1e3, (p[1] / ind[0][1]) * 100])},
           ],
         }),
       );
@@ -87,11 +87,11 @@ function fiche(d) {
         format: v => prix(v, devise),
         axe: v => nf(v, {maximumFractionDigits: v < 10 ? 2 : 0}),
         series: [
-          {nom: 'Cours', couleur: 'var(--s1)', pts: pts.map(p => [p[0] * 1e3, p[1]])},
+          {nom: 'Cours', couleur: 'var(--cat-1)', pts: pts.map(p => [p[0] * 1e3, p[1]])},
           ...(moyennes
             ? [
-                {nom: 'Moyenne 50 jours', couleur: 'var(--s2)', epais: 1.5, pts: mm(50)},
-                {nom: 'Moyenne 200 jours', couleur: 'var(--s3)', epais: 1.5, pts: mm(200)},
+                {nom: 'Moyenne 50 jours', couleur: 'var(--cat-2)', epais: 1.5, pts: mm(50)},
+                {nom: 'Moyenne 200 jours', couleur: 'var(--cat-3)', epais: 1.5, pts: mm(200)},
               ]
             : []),
         ],
@@ -260,7 +260,7 @@ function fiche(d) {
                 barres(
                   annees.map(a => [a[0], a[1] / 1e9, a[2] / 1e9]),
                   ['Ventes', 'Bénéfice net'],
-                  ['var(--s1)', 'var(--s3)'],
+                  ['var(--cat-1)', 'var(--cat-3)'],
                   x => nf(x, {maximumFractionDigits: Math.abs(x) < 10 ? 1 : 0}),
                 ),
               )

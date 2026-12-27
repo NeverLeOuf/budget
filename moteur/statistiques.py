@@ -14,7 +14,7 @@ from moteur.livre import Resume
 
 def ligne(o, noms):
     return {"id": o["id"], "date": o["date"], "libelle": o["libelle"], "nom": nom_lisible(o["libelle"], o["montant"]), "montant": o["montant"], "cat": o["cat"], "compte": noms.get(o["compte"], ""), "cle": o["cle"],
-            **({"entier": o["entier"]} if o["entier"] != o["montant"] else {}), **({"note": o["note"]} if o["note"] else {}), **({"origine": o["origine"], "devise": o["devise"]} if "devise" in o else {}),
+            **({"entier": o["entier"]} if o["entier"] != o["montant"] else {}), **({"note": o["note"]} if o["note"] else {}), **({"saisie": o["saisie"]} if o["saisie"] else {}), **({"origine": o["origine"], "devise": o["devise"]} if "devise" in o else {}),
             **({"rembourse": o["rembourse_nom"]} if o["rembourse"] else {}), **({"recu": o["recu"]} if o.get("recu") else {})}
 
 
