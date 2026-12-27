@@ -1,11 +1,13 @@
 // Charger l'état, dessiner la page demandée, passer d'une page à l'autre.
 import {E, masque, mode, mois, poserEtat, poserMode, poserMois, vue} from './etat.js';
 import {$, calme, contenu, el} from './dom.js';
+import {arriver} from './passage.js';
 import {enMemoire, envoyer, garderLecture, lire, lireNeuf, oublier, panne, urlEtat} from './api.js';
 import {bloc, poser, vider} from './rendu.js';
 import {dire} from '../composants/message.js';
 import {situer, vuesDe, nomDe} from './rubriques.js';
 import {cacherBulle} from '../composants/figure.js';
+import {glisser} from '../composants/glisse.js';
 
 let pages = {}; // nom → fonction(argument) qui renvoie les blocs de la page
 let apresSynchro = () => {};
@@ -15,6 +17,7 @@ export function installer(lesPages, bilan) {
 }
 
 // ---------- Dessiner ----------
+let lieuAffiche = null;
 let affichee = null; // la page à l'écran : tant qu'elle ne change pas, seuls ses blocs périmés sont refaits
 let relache;
 
@@ -30,6 +33,8 @@ export function dessiner() {
   majMenu(lieu.rubrique);
   cacherBulle();
 
+  lieuAffiche = lieu;
+  if (onglets) onglets.defile = onglets.nav.scrollLeft; // lu avant que la barre ne quitte la page
   contenu.style.minHeight = contenu.offsetHeight + 'px'; // la page ne remonte pas pendant qu'on la remplace
   if (affichee !== adresse) vider(contenu);
   affichee = adresse;
@@ -44,6 +49,14 @@ export function dessiner() {
   relache = setTimeout(() => (contenu.style.minHeight = ''), 700);
   const titre = page === 'accueil' ? '' : contenu.querySelector('h1')?.textContent;
   document.title = titre ? `${titre} · Mon Budget` : 'Mon Budget';
+}
+// La même chose après un changement d'adresse : la nouvelle vue arrive du côté où elle se trouve dans les onglets.
+export function passer() {
+  const avant = lieuAffiche;
+  dessiner();
+  const l = vuesDe(lieuAffiche.rubrique).map(([v]) => v);
+  const meme = avant?.rubrique === lieuAffiche.rubrique;
+  arriver(meme ? Math.sign(l.indexOf(lieuAffiche.vue) - l.indexOf(avant.vue)) : 0);
 }
 // Un écran hors des pages (association, panne) : la prochaine page repart de zéro.
 export function remplacerPage(...noeuds) {
@@ -67,11 +80,12 @@ function avis(page) {
 }
 
 // Les vues de la rubrique, en haut de page. Une rubrique à une seule vue n'en montre pas.
+let onglets = null; // {rubrique, nav, etat} : les derniers dessinés, pour que le trait parte d'où il était
 function ongletsDe(rubrique, vueCourante) {
   const l = vuesDe(rubrique);
-  if (l.length < 2) return null;
+  if (l.length < 2) return (onglets = null);
   const compte = {trier: E.trier?.n};
-  return el(
+  const nav = el(
     'nav.sous-onglets',
     {ariaLabel: nomDe(rubrique)},
     l.map(([v, nom]) =>
@@ -83,12 +97,22 @@ function ongletsDe(rubrique, vueCourante) {
       ),
     ),
   );
+  const avant = onglets?.rubrique === rubrique ? onglets : null;
+  onglets = {rubrique, nav, defile: avant?.defile};
+  onglets.etat = glisser(nav, {ligne: true, depuis: avant && {place: avant.etat.place}});
+  return nav;
 }
-// Sur un écran étroit, l'onglet choisi est amené à l'écran.
+// Sur un écran étroit, l'onglet choisi est amené à l'écran, en partant de l'endroit où la barre était.
 function montrerOnglet() {
-  const nav = contenu.querySelector('.sous-onglets'),
+  const {nav, defile} = onglets || {},
     a = nav?.querySelector('[aria-current]');
-  if (a) nav.scrollLeft = a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2;
+  if (!a || nav.scrollWidth <= nav.clientWidth) return;
+  if (defile !== undefined) nav.scrollLeft = defile;
+  onglets.defile = undefined;
+  nav.scrollTo({
+    left: a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2,
+    behavior: defile === undefined || calme.matches ? 'auto' : 'smooth',
+  });
 }
 
 // La vue d'à côté dans la même rubrique : 1 pour la suivante, -1 pour la précédente.

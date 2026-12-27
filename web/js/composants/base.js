@@ -5,6 +5,7 @@ import {panne} from '../noyau/api.js';
 import {allerMois} from '../noyau/navigation.js';
 import {animable, jauge} from '../noyau/animation.js';
 import {remplacer} from '../noyau/rendu.js';
+import {glisser} from './glisse.js';
 import {icone} from './icones.js';
 
 export const variation = (v, suite = '') =>
@@ -128,6 +129,7 @@ export const segments = (choix, actuel, change, nom) => {
       ),
     ),
   );
+  glisser(g, {cle: 'choix ' + nom});
   return g;
 };
 

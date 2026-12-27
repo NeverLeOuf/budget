@@ -47,7 +47,7 @@ export const OUTILS = {
             el('.geant', {}, eur(a)),
             el(
               '.chiffres',
-              {style: 'margin:0 0 18px'},
+              {style: 'margin:0 0 16px'},
               chiffre(eur(tot), 'versés par toi'),
               chiffre(eur(a - tot), 'de gains'),
               chiffre(eur(b - a), 'perdus en frais'),
@@ -106,7 +106,7 @@ export const OUTILS = {
                     el('.geant', {}, eur(fin)),
                     el(
                       '.chiffres',
-                      {style: 'margin:0 0 18px'},
+                      {style: 'margin:0 0 16px'},
                       chiffre(eur(verse), `versés en ${l.length} mois`),
                       chiffre(pct(verse ? fin / verse - 1 : 0), 'par rapport aux versements'),
                       chiffre(pct(pire, 0), 'au pire moment'),
@@ -166,7 +166,7 @@ export const OUTILS = {
             el('p', {}, `C'est le temps que ton épargne disponible couvre à ce niveau de dépenses.`),
             el(
               '.rail',
-              {style: 'margin:14px 0'},
+              {style: 'margin:16px 0'},
               el('i', {
                 style: `width:${cible ? Math.min(100, (100 * v.epargne) / cible) : 100}%;background:var(--cat-3)`,
               }),

@@ -289,7 +289,7 @@ function chemin() {
     el('ol.chemin', {style: 'list-style:none;padding:0;margin:0'}, l.map(etape)),
     el(
       'label',
-      {style: 'margin-top:18px'},
+      {style: 'margin-top:16px'},
       'Taille de ton matelas',
       el(
         'select',

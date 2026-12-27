@@ -1,5 +1,5 @@
 // Les gestes du doigt : balayer d'une vue à l'autre, tirer une fenêtre vers le bas pour la fermer.
-import {calme} from './dom.js';
+import {revenir, suivreDoigt} from './passage.js';
 
 const BORD = 28; // au bord de l'écran, le geste appartient au téléphone (page précédente)
 const SEUIL = 64;
@@ -7,21 +7,19 @@ const SEUIL = 64;
 // Un élément qui défile lui-même en largeur, une courbe ou un curseur garde le geste pour lui.
 function prisPar(n, zone) {
   for (; n && n !== zone; n = n.parentElement) {
-    if (n.matches('input, select, textarea, .figure, .curseur-b')) return true;
+    if (n.matches('input, select, textarea, .figure, .curseur-b, .fil, .choix')) return true;
     if (n.scrollWidth > n.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(n).overflowX)) return true;
   }
   return false;
 }
 
-// suivre(dx) pendant le geste, finir(sens) au lâcher : 1 vers la vue suivante, -1 vers la précédente, 0 si trop court.
+// possible(sens) dit s'il y a une vue de ce côté, vers(sens) y va : 1 pour la suivante, -1 pour la précédente.
 export function balayer(zone, possible, vers) {
   let depart = null;
-  const lacher = sens => {
+  const lacher = (sens, vitesse = 0) => {
     depart = null;
-    const x = zone.style.transform;
-    zone.style.transform = '';
-    if (x && !calme.matches) zone.animate({transform: [x, 'none']}, {duration: 160, easing: 'ease-out'});
     if (sens) vers(sens);
+    else revenir(vitesse);
   };
   zone.addEventListener(
     'touchstart',
@@ -49,40 +47,47 @@ export function balayer(zone, possible, vers) {
       ev.preventDefault();
       const libre = possible(dx < 0 ? 1 : -1);
       depart.dx = dx;
-      if (!calme.matches) zone.style.transform = `translateX(${dx * (libre ? 0.45 : 0.12)}px)`;
+      suivreDoigt(dx * (libre ? 0.45 : 0.12));
     },
     {passive: false},
   );
   zone.addEventListener('touchend', ev => {
     if (!depart?.sur) return void (depart = null);
     const {dx, quand} = depart,
-      vif = Math.abs(dx) / (ev.timeStamp - quand) > 0.45 && Math.abs(dx) > 30,
+      vitesse = dx / Math.max(1, ev.timeStamp - quand), // px par ms
+      vif = Math.abs(vitesse) > 0.45 && Math.abs(dx) > 30,
       sens = dx < 0 ? 1 : -1;
-    lacher((vif || Math.abs(dx) > SEUIL) && possible(sens) ? sens : 0);
+    lacher((vif || Math.abs(dx) > SEUIL) && possible(sens) ? sens : 0, vitesse * 450);
   });
   zone.addEventListener('touchcancel', () => depart && lacher(0));
 }
 
-// Tirer la poignée d'une fenêtre vers le bas la ferme.
-export function tirer(poignee, fenetre, fermer) {
-  let y0 = null,
-    dy = 0;
-  poignee.addEventListener('pointerdown', ev => {
-    y0 = ev.clientY;
-    dy = 0;
-    poignee.setPointerCapture(ev.pointerId);
+// Tirer une prise vers le bas. ou() : la position de départ ; suivre(y) à chaque mouvement ; lacher(y, px par seconde) à la fin.
+export function tirer(prise, {ou, suivre, lacher}) {
+  let depart = null,
+    traces = []; // les derniers points, pour la vitesse au lâcher
+  prise.addEventListener('pointerdown', ev => {
+    if (ev.button || ev.target.closest('button')) return;
+    const y = ou();
+    depart = ev.clientY - y;
+    traces = [[ev.timeStamp, y]];
+    prise.setPointerCapture(ev.pointerId);
+    suivre(y); // une fenêtre en mouvement s'arrête sous le doigt
   });
-  poignee.addEventListener('pointermove', ev => {
-    if (y0 === null) return;
-    dy = Math.max(0, ev.clientY - y0);
-    fenetre.style.transform = `translateY(${dy}px)`;
+  prise.addEventListener('pointermove', ev => {
+    if (depart === null) return;
+    const y = ev.clientY - depart;
+    traces = [...traces.filter(([t]) => ev.timeStamp - t < 80), [ev.timeStamp, y]];
+    suivre(y);
   });
-  const fin = () => {
-    if (y0 === null) return;
-    y0 = null;
-    fenetre.style.transform = '';
-    if (dy > 80) fermer();
+  const fin = ev => {
+    if (depart === null) return;
+    depart = null;
+    const [t0, y0] = traces[0],
+      [t1, y1] = traces.at(-1),
+      immobile = ev.timeStamp - t1 > 80;
+    lacher(y1, immobile || t1 === t0 ? 0 : ((y1 - y0) / (t1 - t0)) * 1000);
   };
-  poignee.addEventListener('pointerup', fin);
-  poignee.addEventListener('pointercancel', fin);
+  prise.addEventListener('pointerup', fin);
+  prise.addEventListener('pointercancel', fin);
 }

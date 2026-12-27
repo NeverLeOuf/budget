@@ -1,14 +1,15 @@
 import {E, vue} from '../noyau/etat.js';
 import {el} from '../noyau/dom.js';
-import {jour, euros, pct, nf, reculer, temps, jourRelatif, plusMoins, nomMois} from '../noyau/format.js';
+import {jour, maj, euros, pct, nf, reculer, temps, jourRelatif, plusMoins, nomMois} from '../noyau/format.js';
 import {lire} from '../noyau/api.js';
 import {garde} from '../noyau/reserve.js';
-import {jauge, montant} from '../noyau/animation.js';
+import {jauge, montant, transition} from '../noyau/animation.js';
 import {bloc, groupe, remplacer} from '../noyau/rendu.js';
 import {dessiner, versOps} from '../noyau/navigation.js';
-import {articles, carte, ecartPuce, entete, plusTard, rang, tete, verdict, vide} from '../composants/base.js';
-import {icone, couleurDe} from '../composants/icones.js';
+import {articles, carte, ecartPuce, entete, plusTard, rang, vide} from '../composants/base.js';
+import {icone} from '../composants/icones.js';
 import {courbes} from '../composants/courbes.js';
+import {filDesJours} from '../composants/fil.js';
 import {CLASSES, prets} from '../composants/comptes.js';
 import {ligneBudget} from '../composants/limites.js';
 import {rythmeMois} from '../composants/rythme.js';
@@ -126,39 +127,62 @@ function aFaire() {
     : null;
 }
 
-// La carte principale répond à une seule question : combien je peux dépenser ? Le calcul se déplie.
+// Le haut de l'accueil répond à une seule question : combien je peux dépenser, et jusqu'à quand ?
+// Parcourir le fil des jours change le grand chiffre ; le reste ne bouge pas. Le calcul se déplie.
 function resteAVivre() {
   const v = E.vie;
   if (!v.possible)
     return carte('Il manque ton solde', el('p', {}, 'Indique-le dans Patrimoine pour calculer ton reste à vivre.'));
   const fin = v.reste - v.rythme * v.jours; // ce qu'il restera au rythme habituel
-  const etat =
+  const [avis, genre] =
     fin < 0
-      ? ['mauvais', '!', 'À ce rythme, ça ne passe pas']
+      ? ['À ce rythme, ça ne passe pas', 'moins']
       : v.rythme > 0.8 * v.par_jour
-        ? ['moyen', '~', 'Ça passe, mais juste']
-        : ['bon', '✓', 'Tu es large'];
-  return carte(
-    null,
-    el('.entete', {}, el('h2.sur', {}, 'Reste à vivre'), verdict(...etat)),
+        ? ['Ça passe, mais juste', 'juste']
+        : ['Tu es large', ''];
+  const chiffre = montant('reste', v.reste);
+  const grand = el('div', {className: 'geant' + (v.reste < 0 ? ' moins' : '')}, chiffre);
+  const quand = el('p.sous', {});
+  const repos = () => `Reste à vivre jusqu’au ${jour(v.horizon)}`;
+  quand.append(repos());
+  let geste = 0;
+  const parcourir = j => {
+    const moi = ++geste;
+    grand.classList.toggle('moins', (j ? j.libre : v.reste) < 0);
+    if (j) {
+      vu = j.libre;
+      chiffre.replaceChildren(euros(j.libre, 0));
+      quand.replaceChildren(
+        `Le ${jour(j.date)}`,
+        ...(j.paiements.length
+          ? j.paiements.map(r => el('b', {}, ` · ${r.nom} ${euros(-r.montant, 0)}`))
+          : [', à ton rythme habituel']),
+      );
+      return;
+    }
+    quand.replaceChildren(repos());
+    const de = vu;
+    transition(
+      t => moi === geste && chiffre.replaceChildren(euros(t === 1 ? v.reste : Math.round(de + (v.reste - de) * t), 0)),
+      () => moi === geste && chiffre.isConnected,
+    );
+  };
+  let vu = v.reste;
+  return el(
+    '.reste',
+    {},
+    grand,
+    quand,
+    E.courbe && filDesJours(parcourir),
     el(
-      '.heros',
+      'p.phrase',
       {},
-      el(
-        'div',
-        {},
-        el('div', {className: 'geant' + (v.reste < 0 ? ' moins' : '')}, montant('reste', v.reste)),
-        el('p.sous', {}, `jusqu’au ${jour(v.horizon)}${v.rentree ? ', prochaine rentrée' : ''}`),
-      ),
-      el(
-        'div',
-        {},
-        el('.moyen', {}, montant('par jour', Math.max(0, v.par_jour))),
-        el('p.sous', {}, `par jour, contre ${euros(v.rythme, 0)} d’habitude`),
-      ),
+      el('b', {className: genre}, avis),
+      ' : ',
+      montant('par jour', Math.max(0, v.par_jour)),
+      ` par jour, contre ${euros(v.rythme, 0)} d’habitude.`,
     ),
     v.reste < 0 && el('p', {}, 'Les paiements prévus dépassent ce que tu as.'),
-    E.courbe && courbeDuSolde(fin),
     !E.invite && el('a.vers', {href: '#outils/achat'}, 'Tester un achat'),
     el(
       'details.calcul',
@@ -169,10 +193,11 @@ function resteAVivre() {
         {},
         calculDuReste().map(([nom, valeur]) => el('div', {}, el('dt', {}, nom), el('dd', {}, valeur))),
       ),
+      E.courbe && courbeDuSolde(fin),
       el(
         'p.doux',
         {},
-        'La courbe suit tes semaines habituelles, sans gros achat ni rentrée imprévue. ',
+        'Le fil et la courbe suivent tes semaines habituelles, sans gros achat ni rentrée imprévue. ',
         el('a', {href: '#budget/reguliers'}, 'À venir'),
         ' compte aussi ceux-là, en moyenne sur 6 mois : les deux estimations peuvent donc différer un peu.',
       ),
@@ -209,7 +234,7 @@ function depensesDuMois() {
       icone(c.nom),
       el('span.nom', {}, c.nom),
       el('span.m', {}, montant('categorie ' + c.nom, c.total)),
-      el('.rail', {}, jauge('part ' + c.nom, (100 * c.total) / max, {style: `background:${couleurDe(c.nom)}`})),
+      el('.rail', {}, jauge('part ' + c.nom, (100 * c.total) / max)),
     );
   return carte(
     null,
@@ -325,7 +350,7 @@ function objectifs() {
   const ligne = o =>
     el(
       'div',
-      {style: 'margin-bottom:14px'},
+      {style: 'margin-bottom:16px'},
       el(
         '.outils.entre',
         {style: 'margin:0 0 4px'},
@@ -385,11 +410,12 @@ export const accueil = () => {
   return [
     bloc('tete', enTete),
     bloc('reglages', () => vue.perso && reglages()),
+    bloc('reste', resteAVivre),
     ...colonne('haut'),
     groupe(
       etroite.length ? 'colonnes' : 'colonne',
       etroite.length ? '.principal' : 'div',
-      groupe('large', 'div', bloc('reste', resteAVivre), ...colonne('large')),
+      groupe('large', 'div', ...colonne('large')),
       etroite.length && groupe('etroite', 'div', ...etroite),
     ),
   ];
@@ -401,11 +427,12 @@ function enTete() {
     dessiner();
   };
   const bouton = el(
-    'button.sec',
+    'button.lien',
     {type: 'button', 'aria-expanded': vue.perso, onclick: basculer},
     vue.perso ? 'Terminé' : 'Personnaliser',
   );
-  return tete('Accueil', !E.en_cours && el('span.puce', {}, nomMois(E.mois)), bouton);
+  const date = maj(jour(E.aujourdhui, {weekday: 'long', day: 'numeric', month: 'long'}));
+  return el('.tete.du-jour', {}, el('h1', {}, date), !E.en_cours && el('span.puce', {}, nomMois(E.mois)), bouton);
 }
 function reglages() {
   const l = choisis();

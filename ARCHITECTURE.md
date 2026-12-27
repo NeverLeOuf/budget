@@ -30,7 +30,7 @@ web/
   index.html, sw.js      ✓ liste des modules à charger d'avance ; copie gardée hors connexion
   js/                    ✓ modules ES natifs, servis tels quels
     app.js               ✓   démarrage, raccourcis, table des pages
-    noyau/               ✓   etat.js, rendu.js (mise à jour ciblée), animation.js, api.js, navigation.js, format.js
+    noyau/               ✓   etat.js, rendu.js (mise à jour ciblée), animation.js, ressort.js, api.js, navigation.js, format.js
     composants/          ✓   courbes, barres, listes de comptes, fenêtres, messages
     pages/               ✓   un fichier par page
     noyau/rubriques.js   ✓   les rubriques et leurs vues : menu, onglets, balayage et recherche en découlent
@@ -56,6 +56,13 @@ Si un autre programme écrit dans la base, `PRAGMA data_version` le révèle et 
 3. Un montant (`montant`), une jauge (`jauge`) ou une courbe (`figure`) part de sa valeur affichée et glisse vers la nouvelle. Rien ne bouge si le système demande moins d'animations, ni en mode discret.
 
 Deux règles en découlent. Lire `E` et `vue` dans le bloc, jamais avant : une valeur lue dehors ne le ferait pas refaire. Déclarer un nouveau module dans `index.html` et `sw.js` ; un test le vérifie.
+
+## Comment ça bouge
+
+- **Ce qui suit le doigt** passe par `noyau/ressort.js` : `poser(x)` pendant le geste, `vers(cible)` au lâcher. Un ressort repris en vol repart de sa position et de sa vitesse. Le mouvement est calculé d'avance et joué par le navigateur ; le style final est posé tout de suite, donc une animation coupée laisse l'élément à sa place.
+- **Le reste** prend ses durées dans `jetons.css` : `--vif` pour un appui, `--entree` pour une apparition, `--grand` pour un grand élément.
+- On anime `translate`, `scale`, `opacity` ou `transform`. Une exception : le repère d'un sélecteur (`composants/glisse.js`), dont chaque bord a son ressort ; il est isolé du reste de la page.
+- Ce qui sert de repère reste immobile : les onglets quand la vue change, les mots quand le repère glisse, le fil quand le chiffre change.
 
 ## Une opération notée à la main
 

@@ -2,6 +2,26 @@
 
 La section du haut est publiée en release à chaque fusion dans `main`, si sa version ne l'est pas encore.
 
+## 1.8.0
+
+L'app prend un visage à elle, et répond au doigt.
+
+### Nouveautés
+
+- **Le fil des jours** : l'accueil s'ouvre sur ton reste à vivre et une mèche par jour jusqu'à ta prochaine rentrée. Glisse dessus : le grand chiffre donne ce qu'il te restera ce jour-là, et le paiement prévu s'affiche. Les cadres vides sont l'argent déjà réservé. L'ancienne courbe est dans « Comment c'est calculé ».
+- **Noter** : sur ordinateur, la fenêtre sort du bouton et y retourne. Sur iPhone, elle suit le doigt, se rattrape en plein mouvement et se ferme d'un geste vif.
+- **Sélecteurs et onglets** : le repère glisse d'un choix à l'autre. Tu peux aussi le tenir et le faire glisser. La nouvelle vue arrive du côté où elle se trouve.
+- **Moins de bruit** : une seule couleur d'accent, icônes neutres, moins de cartes et de pastilles.
+
+### Corrections
+
+- **Jauges** : elles repartaient de zéro à chaque mise à jour. Elles glissent maintenant de l'ancienne valeur à la nouvelle.
+- **Patrimoine** : choisir une longue durée faisait passer les réglages à la ligne, sous le doigt.
+
+### Sous le capot
+
+- Une seule échelle : sept espacements, quatre rayons, trois durées. Des tests la vérifient.
+
 ## 1.7.0
 
 Quatrième étape vers la 2.0 : une app plus simple, pensée d'abord pour l'iPhone.

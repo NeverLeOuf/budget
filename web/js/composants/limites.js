@@ -136,7 +136,7 @@ export function ligneBudget(n, ouvert, relister, max) {
       el(
         '.rail',
         {},
-        jauge('jauge ' + n, trop ? (100 * b) / v : (100 * v) / (b || max), {style: `background:${couleurDe(n)}`}),
+        jauge('jauge ' + n, trop ? (100 * b) / v : (100 * v) / (b || max), b ? {} : {style: `background:${couleurDe(n)}`}),
         trop ? el('i.trop', {style: `left:calc(${(100 * b) / v}% + 2px);right:0`}) : null,
         b && E.en_cours && !trop ? el('u', {style: `left:${(100 * jours.jours.length) / jours.nb}%`}) : null,
       ),

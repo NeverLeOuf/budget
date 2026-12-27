@@ -38,7 +38,7 @@ export function bilanMois() {
       clic ? 'button.tuile' : '.tuile',
       clic ? {type: 'button', onclick: clic, style: 'text-align:left;--c:var(--cat-1)'} : {style: '--c:var(--cat-1)'},
       el('span', {}, nom),
-      el('b', {style: 'font-size:20px;letter-spacing:0'}, val),
+      el('b', {style: 'font-size:var(--texte-xl);letter-spacing:0'}, val),
       el('small', {}, note),
     );
   return [

@@ -90,7 +90,7 @@ function question() {
     el('.exemples', {}, m.exemples.map(exemple)),
     el('h3', {}, 'Choisis une catégorie'),
     idee &&
-      el('p', {style: 'margin-top:14px'}, el('button.go', {onclick: choisir(idee)}, `${idee} (proposé par Claude)`)),
+      el('p', {style: 'margin-top:16px'}, el('button.go', {onclick: choisir(idee)}, `${idee} (proposé par Claude)`)),
     el(
       '.cases',
       {},
@@ -98,7 +98,7 @@ function question() {
     ),
     el(
       '.outils.entre',
-      {style: 'margin:14px 0 0'},
+      {style: 'margin:16px 0 0'},
       el('span.doux', {}, 'Le choix vaut pour ce marchand, passé et à venir.'),
       el('button.lien', {onclick: passer}, 'Passer'),
     ),

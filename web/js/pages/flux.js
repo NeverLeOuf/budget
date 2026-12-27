@@ -62,10 +62,10 @@ function graphe(F, quand) {
     sankey(F, categorie => versOps(categorie, '', quand)),
     el(
       'p.doux',
-      {style: 'margin:10px 0 0'},
+      {style: 'margin:8px 0 0'},
       `Du ${jour(F.debut)} au ${jour(F.fin, LONG)}, sans les virements entre tes comptes. Clique une catégorie pour voir ses opérations.`,
     ),
-    aTrier && el('p', {style: 'margin:10px 0 0'}, el('a.vers', {href: '#trier'}, 'Classer la part « À trier »')),
+    aTrier && el('p', {style: 'margin:8px 0 0'}, el('a.vers', {href: '#trier'}, 'Classer la part « À trier »')),
   );
 }
 

@@ -104,8 +104,9 @@ class Interface(unittest.TestCase):
                 continue
             t = f.read_text()
             self.assertEqual(re.findall(r"font-size: *[\d.]+px|border-radius: *[\d.]+(?:px|%)", t), [], f.name)
-            grands = [v for v in re.findall(r"(?:padding|margin|gap)[a-z-]*: ([^;]+);", t) if "clamp" not in v and "env(" not in v for v in re.findall(r"(\d+)px", v) if int(v) > 5]
-            self.assertEqual(grands, [], f.name)
+            ecarts = [v for v in re.findall(r"(?:padding|margin|gap)[a-z-]*: ([^;]+);", t) if "env(" not in v and re.search(r"\dpx", v)]
+            self.assertLessEqual(set(ecarts), {"1px", "2px"}, f.name)  # les filets entre deux cases
+            self.assertEqual(re.findall(r"(?:transition|animation)[^;]*?\b\d+(?:\.\d+)?m?s\b", t.replace("souffle 1.2s", "")), [], f.name)
             self.assertLessEqual({c.lower() for c in re.findall(r"#[0-9a-fA-F]{3,8}\b(?=[; )])", t)}, {"#fff", "#d6006d", "#4c7a12", "#c8102e"}, f.name)  # QR code et logos des banques
 
     def test_contrastes(self):
@@ -131,6 +132,15 @@ class Interface(unittest.TestCase):
           essai.remove(); delete racine.theme; delete racine.preset;
           return rates;""")
         self.assertEqual(r, [])
+
+    def test_echelle(self):
+        """L'échelle ne grossit pas en douce : sept espacements, quatre rayons. Les styles écrits dans les pages s'y tiennent aussi."""
+        t = (ICI / "web/css/jetons.css").read_text()
+        self.assertEqual(re.findall(r"--e\d: (\w+);", t), ["4px", "8px", "12px", "16px", "24px", "32px", "48px"])
+        self.assertEqual(re.findall(r"--rayon-\w+: (\w+);", t), ["8px", "12px", "16px", "999px"])
+        for f in (ICI / "web/js").rglob("*.js"):
+            valeurs = {v for s in re.findall(r"(?:margin|padding|gap)[a-z-]*:([^;'\"`]+)", f.read_text()) for v in re.findall(r"(\d+)px", s)}
+            self.assertLessEqual(valeurs, {"4", "8", "12", "16", "24", "32", "48"}, f.name)
 
     def test_themes(self):
         """Le choix est repris dès l'ouverture, avant le premier affichage, et « automatique » ne laisse aucune trace."""
@@ -288,6 +298,93 @@ class Interface(unittest.TestCase):
         self.f.calme(True)
         pendant, fin, juste = self.f.js(suivre % ("10", "182"))
         self.assertEqual(pendant, fin); self.assertEqual(fin, juste)
+
+    def test_ressort(self):
+        """Un ressort repris en vol repart de sa position et de sa vitesse, sans saut ; il finit juste, et se tait si l'appareil le demande."""
+        essai = """
+          const {ressort, SOUPLE, GRAND, elan} = await import('/js/noyau/ressort.js');
+          const n = document.body.appendChild(document.createElement('div'));
+          const r = ressort(n, x => ({translate: x + 'px 0'})), ici = () => parseFloat(getComputedStyle(n).translate);
+          const aller = r.vers(200, SOUPLE), film = n.getAnimations()[0];
+          if (film) { film.pause(); film.currentTime = 90; }
+          const avant = [r.valeur, r.vitesse, ici()];
+          const retour = r.vers(0, GRAND), apres = [r.valeur, r.vitesse, ici()];
+          const fini = [await aller, await retour], repos = [r.valeur, n.style.translate, n.getAnimations().length];
+          n.remove();
+          const f = elan(100, 0, SOUPLE), pente = (f(.0501)[0] - f(.0499)[0]) / .0002;
+          return {avant, apres, fini, repos, ecart: Math.abs(pente / f(.05)[1] - 1)};"""
+        self.f.calme(False)
+        r = self.f.js(essai)
+        self.assertTrue(20 < r["avant"][0] < 180); self.assertGreater(r["avant"][1], 100)
+        self.assertAlmostEqual(r["avant"][0], r["avant"][2], delta=2)  # la formule et l'écran disent la même chose
+        for a, b in zip(r["avant"][:2], r["apres"][:2]):
+            self.assertAlmostEqual(b / a, 1, delta=0.1)
+        self.assertAlmostEqual(r["apres"][2], r["avant"][2], delta=8)
+        self.assertEqual([r["fini"], r["repos"]], [[False, True], [0, "0px", 0]])
+        self.assertLess(r["ecart"], 0.001)
+        self.f.calme(True)
+        self.assertEqual(self.f.js(essai)["repos"], [0, "0px", 0])
+
+    def test_fil_des_jours(self):
+        """Le fil part du reste à vivre, finit à l'estimation, et revient à aujourd'hui quand on le lâche. Souris et clavier."""
+        r = self.f.js("""
+          const fil = page.querySelector('.fil'), grand = page.querySelector('.reste .geant'), {vie, courbe} = etat.E;
+          const dit = () => [grand.textContent, fil.getAttribute('aria-valuenow'), page.querySelectorAll('.fil .ici').length];
+          const b = fil.getBoundingClientRect(), y = page.querySelector('.phrase').getBoundingClientRect().top;
+          const aller = (genre, part) => fil.dispatchEvent(new PointerEvent(genre, {clientX: b.left + b.width * part, clientY: b.top + 40, pointerType: 'mouse', bubbles: true}));
+          const touche = key => fil.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true}));
+          const repos = dit(); aller('pointermove', .999); const bout = dit(), stable = page.querySelector('.phrase').getBoundingClientRect().top === y;
+          aller('pointerleave', .999); const lache = dit();
+          touche('ArrowRight'); const un = dit(); touche('End'); const fin = dit(); touche('Escape');
+          return {repos, bout, lache, un, fin, apres: dit(), stable, n: vie.jours, jours: fil.children.length,
+                  reste: format.euros(vie.reste, 0), dernier: format.euros(courbe.futur.at(-1)[1], 0)};""")
+        self.assertEqual(r["jours"], r["n"] + 1)
+        self.assertEqual(r["repos"], [r["reste"], "0", 1])
+        self.assertEqual(r["bout"], [r["dernier"], str(r["n"]), 1])
+        self.assertEqual([r["lache"], r["fin"], r["apres"]], [r["repos"], r["bout"], r["repos"]])
+        self.assertEqual(r["un"][1], "1"); self.assertTrue(r["stable"])
+        self.assertEqual(self.f.erreurs, [])
+
+    def test_fenetre_au_doigt(self):
+        """Tirer un peu la fenêtre la laisse ouverte, tirer franchement la ferme ; rappelée pendant qu'elle se range, elle se rouvre."""
+        self.f.taille(390, 844, True); self.f.calme(False)
+        self.f.ordre("Emulation.setTouchEmulationEnabled", self.f.session, enabled=True)
+        self.addCleanup(self.f.ordre, "Emulation.setTouchEmulationEnabled", self.f.session, enabled=False)
+        y = self.f.js("document.querySelector('#noter').click(); await pause(700); return document.querySelector('.poignee').getBoundingClientRect().top + 8")
+        etat = "const f = document.querySelector('#feuille'); return [f.open, Math.round(f.getBoundingClientRect().bottom)]"
+        self.doigt(*[(195, y + d) for d in (0, 10, 20, 30, 30, 30)])
+        self.assertEqual(self.f.js("await pause(700);" + etat), [True, 844])
+        self.doigt(*[(195, y + 80 * i) for i in range(7)])
+        self.assertEqual(self.f.js("await pause(600);" + etat)[0], False)
+        r = self.f.js("""const f = document.querySelector('#feuille'), noter = document.querySelector('#noter');
+          noter.click(); await pause(150); f.querySelector('.fermer').click(); await pause(40); const pendant = f.open;
+          noter.click(); await pause(800); const rouverte = f.open;
+          f.querySelector('.fermer').click(); await pause(600); return [pendant, rouverte, f.open];""")
+        self.assertEqual(r, [True, True, False]); self.assertEqual(self.f.erreurs, [])
+
+    def test_selecteur(self):
+        """Le repère glisse vers le nouveau choix et tombe juste, même si le bloc est refait. Saisi à la souris, il change le choix."""
+        self.f.calme(False)
+        r = self.f.js("""
+          nav.aller('patrimoine'); await pause(500);
+          const g = () => page.querySelector('.choix'), bouton = t => [...g().querySelectorAll('button')].find(b => b.textContent === t);
+          const ici = () => { const r = g().querySelector('.glisse').getBoundingClientRect(); return [r.left, r.right]; };
+          const la = t => { const r = bouton(t).getBoundingClientRect(); return [r.left, r.right]; };
+          const vieux = g(), depart = ici(), juste = la('6 mois'); bouton('Tout').click(); await pause(60);
+          const pendant = ici(); await pause(600);
+          return {neuf: g() !== vieux, depart, juste, pendant, fin: ici(), but: la('Tout'), un: la('1 mois'), y: bouton('Tout').getBoundingClientRect().top + 15};""")
+        self.assertTrue(r["neuf"])
+        for a, b in ((r["depart"], r["juste"]), (r["fin"], r["but"])):
+            self.assertAlmostEqual(a[0], b[0], delta=1); self.assertAlmostEqual(a[1], b[1], delta=1)
+        self.assertTrue(r["depart"][1] < r["pendant"][1] and r["pendant"][0] < r["but"][0])
+        x0, x1 = sum(r["but"]) / 2, sum(r["un"]) / 2
+        souris = lambda genre, x, tenu: self.f.ordre("Input.dispatchMouseEvent", self.f.session, type=genre, x=x, y=r["y"], button="left", buttons=tenu, clickCount=1)
+        souris("mousePressed", x0, 1)
+        for i in range(1, 7):
+            souris("mouseMoved", x0 + (x1 - x0) * i / 6, 1)
+        souris("mouseReleased", x1, 0)
+        self.assertEqual(self.f.js("await pause(600); return [etat.vue.duree, page.querySelector('.choix [aria-pressed=true]').textContent]")[1], "1 mois")
+        self.assertEqual(self.f.erreurs, [])
 
     def test_clavier(self):
         """Changer un réglage au clavier garde le focus sur le même bouton, même si son bloc est refait."""

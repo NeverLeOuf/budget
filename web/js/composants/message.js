@@ -1,17 +1,26 @@
 import {$, el} from '../noyau/dom.js';
 import {panne} from '../noyau/api.js';
+import {ressort, SOUPLE, VIF} from '../noyau/ressort.js';
 
 let finMessage;
+const m = $('#message');
+// 0 : en place. 1 : rangé derrière le bas de l'écran.
+const place = ressort(
+  m,
+  x => ({translate: x ? `0 ${24 * x}px` : 'none', scale: x ? String(1 - 0.06 * x) : 'none', opacity: String(Math.max(0, Math.min(1, 1 - x)))}),
+  1,
+  0.01,
+);
+const fermer = () => {
+  if (!m.hidden) place.vers(1, VIF).then(range => range && (m.hidden = true));
+};
 
 export function dire(texte, action, faire) {
   // bandeau en bas d'écran : ne déplace pas la page
-  const m = $('#message');
   clearTimeout(finMessage);
-  m.hidden = !texte;
-  if (!texte) return;
-  const fermer = () => {
-    m.hidden = true;
-  };
+  if (!texte) return fermer();
+  m.hidden = false;
+  place.vers(0, SOUPLE);
   m.replaceChildren(
     el('span', {}, texte),
     action
