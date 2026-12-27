@@ -24,7 +24,10 @@ class Base(sqlite3.Connection):
         self._publication = threading.Lock()  # un enregistrement et l'annonce de ce qu'il change ne se séparent pas
         self._touches, self._libres = {}, []
         self._ecrivain, self._lecteur = Memoire(), Memoire()
-        self._ailleurs = None
+        # Repère les écritures d'un autre programme. Un lecteur ne touche jamais à la connexion qui écrit : pendant une écriture,
+        # celle-ci appelle Python (_noter), et les deux fils s'attendraient l'un l'autre sans fin.
+        self._temoin = self._ouvrir_lecteur() if chemin else None
+        self._vu, self._vu_ecrivain = self._version(self._temoin), self._version(self)
         self._suivre()
 
     def _suivre(self):
@@ -46,6 +49,9 @@ class Base(sqlite3.Connection):
             super().commit()
             touches, self._touches = self._touches, {}
             self._lecteur.ajouter(touches)
+            # Le témoin compte aussi nos écritures : on le remet à jour, puis on vérifie que rien d'autre ne s'est glissé entre les deux.
+            self._vu = self._version(self._temoin)
+            self._guetter_ecrivain()
         if touches and self.signaler:
             self.signaler(set(touches))
 
@@ -89,15 +95,25 @@ class Base(sqlite3.Connection):
         r.execute("PRAGMA query_only=ON")
         return r
 
+    def _version(self, connexion):
+        """Change quand une autre connexion que celle-ci a enregistré quelque chose."""
+        return connexion.execute("PRAGMA data_version").fetchone()[0] if self.chemin else None
+
+    def _relire_tout(self):
+        self._ecrivain.oublier()
+        self._lecteur.oublier()
+
     def _guetter(self):
-        """Un autre programme a-t-il écrit ? data_version ne compte pas nos propres écritures."""
-        if self.chemin and not self.in_transaction:
-            v = self.execute("PRAGMA data_version").fetchone()[0]
-            if v != self._ailleurs:
-                if self._ailleurs is not None:
-                    self._ecrivain.oublier()
-                    self._lecteur.oublier()
-                self._ailleurs = v
+        """Un autre programme a-t-il écrit ? Pour les lecteurs, sous _publication."""
+        if (v := self._version(self._temoin)) != self._vu:
+            self._vu = v
+            self._relire_tout()
+
+    def _guetter_ecrivain(self):
+        """La même question, posée par le fil qui écrit. data_version n'y compte pas nos propres écritures."""
+        if not self.in_transaction and (v := self._version(self)) != self._vu_ecrivain:
+            self._vu_ecrivain = v
+            self._relire_tout()
 
     @contextmanager
     def lecture(self):
@@ -138,7 +154,7 @@ class Base(sqlite3.Connection):
         try:
             if self._directe:
                 with self.verrou, memoire.verrou:
-                    self._guetter()
+                    self._guetter_ecrivain()
                     yield self, memoire.contenu, memoire.prendre()
             else:
                 with memoire.verrou, self._photo(memoire) as (r, touches):
@@ -152,6 +168,8 @@ class Base(sqlite3.Connection):
             for r in self._libres:
                 r.close()
             self._libres = []
+            if self._temoin:
+                self._temoin.close()
             super().close()
 
 
