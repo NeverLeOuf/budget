@@ -23,6 +23,7 @@ OUBLI = 180  # jours sans visite : un appareil perdu ou revendu ne garde pas l'a
 DUREE, ESSAIS, USAGES = 600, 5, 3  # 3 usages : sur iPhone, Safari et l'icône d'accueil comptent séparément
 HOTE = re.compile(r"[a-z0-9-]+\.[a-z0-9-]+\.ts\.net")
 _code = {}
+_visites = {}  # appareil -> dernière visite, pas encore enregistrée
 _verrou = threading.Lock()
 
 
@@ -53,10 +54,10 @@ def associer(db, code, nom):
             _code.clear()
     jeton = secrets.token_urlsafe(32)
     nom = (str(nom).strip() or "Appareil")[:60]
-    db.execute("INSERT INTO appareils(jeton,nom,cree,vu,comptes) VALUES(?,?,?,?,?)",
-               (_empreinte(jeton), f"{personne} · {nom}" if personne else nom, *[datetime.now().isoformat(timespec="minutes")] * 2,
-                None if comptes is None else json.dumps(comptes)))
-    db.commit()
+    with db.ecriture():
+        db.execute("INSERT INTO appareils(jeton,nom,cree,vu,comptes) VALUES(?,?,?,?,?)",
+                   (_empreinte(jeton), f"{personne} · {nom}" if personne else nom, *[datetime.now().isoformat(timespec="minutes")] * 2,
+                    None if comptes is None else json.dumps(comptes)))
     return jeton
 
 
@@ -65,14 +66,28 @@ def reconnu(db, jeton):
         return False
     e, maintenant = _empreinte(jeton), datetime.now().isoformat(timespec="minutes")
     r = db.execute("SELECT vu FROM appareils WHERE jeton=?", (e,)).fetchone()
-    if r and r[0] < (datetime.now() - timedelta(days=OUBLI)).isoformat():
-        db.execute("DELETE FROM appareils WHERE jeton=?", (e,))
-        db.commit()
+    if not r or r[0] < _limite():
         return False
-    if r and r[0][:13] != maintenant[:13]:  # au plus une écriture par heure
-        db.execute("UPDATE appareils SET vu=? WHERE jeton=?", (maintenant, e))
-        db.commit()
-    return bool(r)
+    if r[0][:13] != maintenant[:13]:  # au plus une écriture par heure, faite plus tard : lire une page n'écrit rien
+        _visites[e] = maintenant
+    return True
+
+
+def _limite():
+    return (datetime.now() - timedelta(days=OUBLI)).isoformat()
+
+
+def visites_en_attente():
+    return bool(_visites)
+
+
+def noter_visites(db):
+    """Enregistre les dernières visites, et oublie les appareils qui ne viennent plus."""
+    with db.ecriture():
+        while _visites:
+            e, quand = _visites.popitem()
+            db.execute("UPDATE appareils SET vu=? WHERE jeton=? AND vu>=?", (quand, e, _limite()))
+        db.execute("DELETE FROM appareils WHERE vu<?", (_limite(),))
 
 
 def invite(db, jeton):
@@ -82,8 +97,8 @@ def invite(db, jeton):
 
 
 def oublier(db, jeton):
-    db.execute("DELETE FROM appareils WHERE jeton=?", (_empreinte(jeton),))
-    db.commit()
+    with db.ecriture():
+        db.execute("DELETE FROM appareils WHERE jeton=?", (_empreinte(jeton),))
 
 
 def reseau(port):

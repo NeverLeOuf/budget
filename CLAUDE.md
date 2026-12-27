@@ -9,6 +9,10 @@ Finances personnelles en local : Python (bibliothèque standard) et SQLite, inte
 - L'app ne connaît jamais les mots de passe bancaires.
 - Taux des livrets dans `plan.py` à revoir le 1er février 2027 (`REVISION`), prélèvements dans `web/outils.js`.
 
+- Schéma de la base : ajouter une étape à la fin de `stockage/migrations.py`, ne jamais modifier une étape publiée.
+- Écrire dans `with db.ecriture()`, lire dans `with db.lecture()`. Une requête GET n'écrit pas : passer par `fond.plus_tard`.
+- Ce que rend `moteur` est partagé entre les pages : ne jamais le modifier.
+
 ## Commandes
 - `python3 tests.py` (demande Brave ou Chromium)
 - `./lancer` ouvre l'app sur le PC. Ne pas lancer `./heberger` : il déploie sur un vrai serveur.

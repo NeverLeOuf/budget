@@ -10,7 +10,7 @@ if vivant; then
     kill "$pid"; sleep 0.5
   elif [ -n "$pid" ]; then
     debut=$(( $(date +%s) - $(ps -o etimes= -p "$pid") ))
-    for f in *.py; do
+    for f in *.py */*.py; do
       if [ "$(stat -c %Y "$f")" -gt "$debut" ]; then kill "$pid"; sleep 0.5; break; fi
     done
   fi

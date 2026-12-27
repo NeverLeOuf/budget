@@ -1,0 +1,22 @@
+# Tous les tests, sur chaque pull request et avant chaque publication (release.yml).
+name: Tests
+on:
+  pull_request:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          set -euo pipefail
+          mkdir code
+          gh api "repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" | tar xz -C code --strip-components=1
+      # Ubuntu 24.04 empêche Chromium de créer son bac à sable : il se ferme aussitôt ouvert.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: python3 tests.py
+        working-directory: code

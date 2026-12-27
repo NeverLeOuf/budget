@@ -331,7 +331,7 @@ def relever(cle, options=(), attente=ATTENTE):
 
 def enregistrer(db, cle, comptes, jour):
     """Met à jour les soldes. Un compte saisi à la main avec le même nom est repris, pas doublé."""
-    from analyse import simplifier
+    from moteur import simplifier
     nom_banque = SITES[cle]["nom"]
     for c in comptes:
         ident = f"web:{cle}:{c['id']}"
@@ -345,4 +345,3 @@ def enregistrer(db, cle, comptes, jour):
                            (ident, c["nom"], nom_banque, c["type"]))
         db.execute("UPDATE comptes SET solde=?, solde_date=?, details=? WHERE id=?",
                    (c["solde"], jour, json.dumps(c["details"]) if c.get("details") else None, ident))
-    db.commit()

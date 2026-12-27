@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import base
 import devises
-from analyse import simplifier
+from moteur.classement import simplifier
 from argent import centimes
 
 API = "https://api.enablebanking.com"
@@ -50,7 +50,6 @@ def enregistrer_cle(db, app_id, pem):
     f.chmod(0o600)
     f.write_text(pem)
     base.ecrire_reglage(db, "app_id", app_id)
-    db.commit()
 
 
 def _b64(b):
@@ -166,7 +165,6 @@ def enregistrer_session(db, rep, banque, fin):
             db.execute("INSERT INTO comptes(id,nom,banque,type,source,uid,session,devise) VALUES(?,?,?,?,'sync',?,?,?)",
                        (ident, nom, banque, TYPES.get(c.get("cash_account_type"), "courant"),
                         c["uid"], rep["session_id"], devises.normaliser(c.get("currency")) or "EUR"))
-    db.commit()
 
 
 ORDRE_SOLDES = ["ITBD", "CLBD", "XPCR", "ITAV", "CLAV"]
@@ -222,13 +220,13 @@ def telecharger(app_id, uid, derniere, devise="EUR"):
     raise Erreur("Trop de pages d'opérations reçues, synchro interrompue.")
 
 
-def synchroniser(db, verrou):
-    """Un compte en échec n'empêche pas les autres. Le réseau se fait hors du verrou."""
-    with verrou:
-        if not configuree(db):
+def synchroniser(db):
+    """Un compte en échec n'empêche pas les autres. Le réseau se fait hors de toute écriture."""
+    with db.lecture() as l:
+        if not configuree(l):
             raise Erreur("Ajoute d'abord ta clé Enable Banking.")
-        app_id = base.lire_reglage(db, "app_id")
-        comptes = [dict(r) for r in db.execute("SELECT * FROM comptes WHERE source='sync' AND uid IS NOT NULL")]
+        app_id = base.lire_reglage(l, "app_id")
+        comptes = [dict(r) for r in l.execute("SELECT * FROM comptes WHERE source='sync' AND uid IS NOT NULL")]
     if not comptes:
         raise Erreur("Aucune banque connectée pour l'instant.")
     bilan = []
@@ -238,12 +236,11 @@ def synchroniser(db, verrou):
             solde, devise, ops, depuis, ecartees = telecharger(app_id, c["uid"], c["maj"], c["devise"])
             if ecartees:
                 ligne["ecartees"] = ecartees
-            with verrou:
+            with db.ecriture():
                 ligne["ajoutees"] = base.ajouter_operations(db, c["id"], ops, depuis)
                 maintenant = datetime.now().isoformat(timespec="minutes")
                 db.execute("UPDATE comptes SET maj=?, solde=COALESCE(?,solde), solde_date=?, devise=? WHERE id=?",
                            (maintenant, solde, maintenant[:10], devise, c["id"]))
-                db.commit()
         except (Erreur, KeyError, ValueError, TypeError) as e:
             ligne["erreur"] = str(e) if isinstance(e, Erreur) else "réponse inattendue de la banque."
         bilan.append(ligne)

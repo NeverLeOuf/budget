@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import signal
 import sys
 import threading
 import time
@@ -17,7 +18,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-import analyse
 import argent
 import plan
 import appareils
@@ -28,8 +28,11 @@ import claude_avis
 import demo
 import devises
 import fenetre
+import fond
+import moteur
 import partage
 import sauvegarde
+import stockage
 
 PORT = int(os.environ.get("BUDGET_PORT", 8765))
 WEB = Path(__file__).resolve().parent / "web"
@@ -42,7 +45,6 @@ PERMANENT = os.environ.get("BUDGET_PERMANENT") == "1"  # lancé par systemd : re
 HEBERGE = os.environ.get("BUDGET_HEBERGE") == "1"  # sur un serveur sans écran : les appareils associés gèrent tout
 SUR_PC = {"sauvegarde", "epargne", "cle", "relais"} | (set() if HEBERGE else {"connexion", "retour", "code", "appareil-supprimer", "soldes"})  # refusé aux autres appareils
 INVITE = {"/api/vivant", "/api/etat", "/api/annee", "/api/flux", "/api/operations", "/api/export"}  # tout le reste est refusé à un invité
-verrou = threading.RLock()
 synchro = threading.Lock()
 bases = {}
 activite = time.monotonic()
@@ -68,7 +70,7 @@ def nombre(v, mini=0.0, milliers=False):
 
 def classer(db, d):
     """Règle pour un marchand ; une catégorie vide retire la règle. Renvoie l'ancienne, pour pouvoir annuler."""
-    if d["categorie"] and d["categorie"] not in analyse.CATEGORIES or not d["cle"].strip():
+    if d["categorie"] and d["categorie"] not in moteur.CATEGORIES or not d["cle"].strip():
         raise banque.Erreur("Catégorie inconnue.")
     avant = db.execute("SELECT categorie FROM regles WHERE cle=?", (d["cle"],)).fetchone()
     if d["categorie"]:
@@ -79,7 +81,7 @@ def classer(db, d):
 
 
 def budget(db, d):
-    if d["categorie"] not in analyse.CATEGORIES:
+    if d["categorie"] not in moteur.CATEGORIES:
         raise banque.Erreur("Catégorie inconnue.")
     c = montant(d.get("montant"))
     if c is None or c <= 0:
@@ -126,9 +128,10 @@ def noter(db, d):
 
 def rembourser(db, d):
     """Relie une rentrée à la dépense qu'elle rembourse ; sans dépense, défait le lien."""
-    if d.get("depense") and d["depense"] not in [o["id"] for o in analyse.remboursables(db, d["id"])]:
+    if d.get("depense") and d["depense"] not in [o["id"] for o in moteur.remboursables(db, d["id"])]:
         raise banque.Erreur("Cette dépense ne peut pas être reliée à cette rentrée.")
-    db.execute("UPDATE operations SET rembourse=? WHERE id=?", (d.get("depense") or None, d["id"]))
+    with db.ecriture():
+        db.execute("UPDATE operations SET rembourse=? WHERE id=?", (d.get("depense") or None, d["id"]))
 
 
 TITRES = "titres:portefeuille"
@@ -150,7 +153,7 @@ def supprimer_operation(db, d):
 
 LOCALES = {
     "operation-supprimer": supprimer_operation, "titres-patrimoine": compter_titres,
-    "note": noter, "rembourse": rembourser,
+    "note": noter,
     "plan": regler_plan,
     "classer": classer, "budget": budget, "objectif": objectif, "suivre": suivre, "position": position,
     "objectif-supprimer": lambda db, d: db.execute("DELETE FROM objectifs WHERE id=?", (d["id"],)) and None,
@@ -159,27 +162,30 @@ LOCALES = {
 
 
 def mes_titres(db):
-    with verrou:
-        suivis = [dict(r) for r in db.execute("SELECT * FROM suivis ORDER BY nom")]
-        positions = [dict(r) for r in db.execute("SELECT * FROM positions")]
+    with db.lecture() as l:
+        suivis = [dict(r) for r in l.execute("SELECT * FROM suivis ORDER BY nom")]
+        positions = [dict(r) for r in l.execute("SELECT * FROM positions")]
+        compte = l.execute("SELECT solde, solde_date FROM comptes WHERE id=?", (TITRES,)).fetchone()
     c = {x["symbole"]: x for x in bourse.cotes([s["symbole"] for s in suivis])}
     for s in suivis:
         s |= {k: v for k, v in c.get(s["symbole"], {}).items() if k != "nom"}
     p = bourse.portefeuille(positions)
-    with verrou:
-        r = db.execute("SELECT solde, solde_date FROM comptes WHERE id=?", (TITRES,)).fetchone()
-        # Un seul cours manquant fausserait le total : on garde alors la dernière valeur complète.
-        neuf = (p["total"], date.today().isoformat())
-        if r and not p["incomplet"] and tuple(r) != neuf:
-            db.execute("UPDATE comptes SET solde=?, solde_date=? WHERE id=?", (*neuf, TITRES))
-            db.commit()
-    return {"suivis": suivis, "portefeuille": p | {"compte": bool(r)}}
+    # Un seul cours manquant fausserait le total : on garde alors la dernière valeur complète.
+    neuf = (p["total"], date.today().isoformat())
+    if compte and not p["incomplet"] and tuple(compte) != neuf:
+        fond.plus_tard(noter_titres, db, *neuf)
+    return {"suivis": suivis, "portefeuille": p | {"compte": bool(compte)}}
+
+
+def noter_titres(db, total, jour):
+    with db.ecriture():
+        db.execute("UPDATE comptes SET solde=?, solde_date=? WHERE id=?", (total, jour, TITRES))
 
 
 def actualiser_changes(force=False):
     """Les taux de la BCE, seulement si un compte n'est pas en euros. Sans réseau, les derniers taux connus servent encore."""
     try:
-        devises.actualiser(bases["reel"], verrou, bourse.telecharger, force)
+        devises.actualiser(bases["reel"], bourse.telecharger, force)
     except Exception as e:
         print("Taux de change :", type(e).__name__, flush=True)
 
@@ -210,86 +216,83 @@ MARCHE = {  # lectures publiques : aucune donnée personnelle n'y entre
 def action(nom, db, d):
     B = banque
     if nom == "categorie":
-        if d["categorie"] not in analyse.CATEGORIES:
+        if d["categorie"] not in moteur.CATEGORIES:
             raise B.Erreur("Catégorie inconnue.")
-        with verrou:
+        with db.ecriture():
             op = db.execute("SELECT libelle FROM operations WHERE id=?", (d["id"],)).fetchone()
             if not op:
                 raise B.Erreur("Opération introuvable.")
             if d.get("toujours"):
-                cle = analyse.cle_marchand(op[0])
+                cle = moteur.cle_marchand(op[0])
                 db.execute("INSERT OR REPLACE INTO regles VALUES(?,?)", (cle, d["categorie"]))
                 db.execute("UPDATE operations SET categorie=NULL WHERE id=?", (d["id"],))
             else:
                 db.execute("UPDATE operations SET categorie=? WHERE id=?", (d["categorie"], d["id"]))
-            db.commit()
         return {}
     if nom == "ranger":
         noms = [str(x)[:60] for x in d["noms"]][:40]
-        return claude_avis.ranger(noms, [c for c in analyse.CATEGORIES if c != "Autres"])
+        return claude_avis.ranger(noms, [c for c in moteur.CATEGORIES if c != "Autres"])
     if nom == "compte":
         if d["type"] not in TYPES:
             raise B.Erreur("Type de compte inconnu.")
         part = nombre(d.get("part") or 100, 1)
         if part > 100 or part != int(part):
             raise B.Erreur("Ta part est un nombre entier entre 1 et 100 %.")
-        with verrou:
+        with db.ecriture():
             db.execute("UPDATE comptes SET nom=?, type=?, part=? WHERE id=?", (d["nom"].strip() or "Compte", d["type"], int(part), d["id"]))
             if d.get("solde") not in (None, ""):
                 db.execute("UPDATE comptes SET solde=?, solde_date=? WHERE id=?",
                            (montant(d["solde"], d["type"]), date.today().isoformat(), d["id"]))
-            db.commit()
         return {}
     if nom == "ajouter":
         if d["type"] not in TYPES or not d["nom"].strip():
             raise B.Erreur("Indique un nom et un type de compte.")
         devise = devise_de(d)
-        with verrou:
+        with db.ecriture():
             db.execute("INSERT INTO comptes(id,nom,banque,type,solde,solde_date,source,devise) VALUES(?,?,?,?,?,?,'manuel',?)",
                        ("manuel:" + uuid.uuid4().hex, d["nom"].strip(), d.get("banque", "").strip(), d["type"],
                         montant(d["solde"], d["type"]), date.today().isoformat(), devise))
-            db.commit()
         if devise != "EUR" and db is bases["reel"]:
             actualiser_changes(force=True)
         return {}
     if nom == "supprimer":
-        with verrou:  # seulement les comptes sans opérations : saisis à la main ou lus sur le site
+        with db.ecriture():  # seulement les comptes sans opérations : saisis à la main ou lus sur le site
             db.execute("DELETE FROM comptes WHERE id=? AND source IN ('manuel','web') "
                        "AND id NOT IN (SELECT compte FROM operations)", (d["id"],))
-            db.commit()
         return {}
 
     if nom in LOCALES:
-        with verrou:
+        with db.ecriture():
             r = LOCALES[nom](db, d)
-            db.commit()
         return r or {}
+    if nom == "rembourse":
+        rembourser(db, d)
+        return {}
     if nom == "avis":
         return claude_avis.avis(d["symbole"])
 
     if db is not bases["reel"]:
         raise B.Erreur("Passe d'abord sur « Mes données » : l'exemple ne se connecte pas aux banques.")
     if nom == "sauvegarde":
-        sauvegarde.choisir(db, verrou, d.get("dossier"))
-        return sauvegarde.etat(db, verrou)
+        sauvegarde.choisir(db, d.get("dossier"))
+        return sauvegarde.etat(db)
     if nom == "relais":
         lien = appareils.relier(d["adresse"], d["code"])
-        with verrou:
+        with db.ecriture():
             base.ecrire_reglage(db, "relais", json.dumps(lien))
-            db.commit()
         return {}
     if nom == "soldes":
         if d["site"] not in fenetre.SITES:
             raise B.Erreur("Banque non prise en charge.")
         comptes = appareils.verifier_soldes(d["comptes"], TYPES)
-        with verrou:
+        with db.ecriture():
             fenetre.enregistrer(db, d["site"], comptes, date.today().isoformat())
         return {}
     if nom == "code":
         qui = (None, "")
         if "comptes" in d:  # une invitation : jamais transformée par erreur en accès complet
-            with verrou:
-                qui = partage.choisir(db, d)
+            with db.lecture() as l:
+                qui = partage.choisir(l, d)
             if not qui:
                 raise B.Erreur("Indique un prénom et choisis au moins un compte.")
         r, code = appareils.reseau(PORT), appareils.nouveau_code(*qui)
@@ -297,14 +300,13 @@ def action(nom, db, d):
         svg = lien and appareils.qr(lien)
         return {"code": code, "lien": lien, "qr": "data:image/svg+xml;base64," + base64.b64encode(svg).decode() if svg else None}
     if nom == "appareil-supprimer":
-        with verrou:
+        with db.ecriture():
             db.execute("DELETE FROM appareils WHERE rowid=?", (d["id"],))
-            db.commit()
         return {}
     if nom == "csv":
         ops, ignorees, monnaie = B.lire_csv(base64.b64decode(d["contenu"]))
         devise = devise_de({"devise": monnaie})
-        with verrou:
+        with db.ecriture():
             c = d.get("compte") or "csv:" + uuid.uuid4().hex
             if d.get("compte"):
                 r = db.execute("SELECT devise FROM comptes WHERE id=?", (c,)).fetchone()
@@ -319,31 +321,28 @@ def action(nom, db, d):
                 db.execute("UPDATE comptes SET solde=?, solde_date=? WHERE id=?",
                            (montant(d["solde"]), date.today().isoformat(), c))
             db.execute("UPDATE comptes SET maj=COALESCE(maj,?) WHERE id=? AND source='csv'", (date.today().isoformat(), c))
-            db.commit()
         if devise != "EUR":
             actualiser_changes(force=True)
         return {"ajoutees": n, "deja": len(ops) - n, "ignorees": ignorees}
     if nom == "cle":
-        with verrou:
+        with db.ecriture():
             B.enregistrer_cle(db, d["app_id"], d["pem"])
         return {}
     if nom == "connexion":
-        with verrou:
-            app_id = base.lire_reglage(db, "app_id")
+        with db.lecture() as l:
+            app_id = base.lire_reglage(l, "app_id")
         url, secret, fin = B.preparer_connexion(app_id, d["banque"])
-        with verrou:
+        with db.ecriture():
             base.ecrire_reglage(db, "connexion", json.dumps([secret, d["banque"], fin]))
-            db.commit()
         return {"url": url}
     if nom == "retour":
-        with verrou:
-            app_id = base.lire_reglage(db, "app_id")
-            secret, nom_banque, fin = json.loads(base.lire_reglage(db, "connexion", '["","",""]'))
+        with db.lecture() as l:
+            app_id = base.lire_reglage(l, "app_id")
+            secret, nom_banque, fin = json.loads(base.lire_reglage(l, "connexion", '["","",""]'))
         rep = B.appeler(app_id, "POST", "/sessions", {"code": B.lire_retour(d["adresse"], secret)})
-        with verrou:
+        with db.ecriture():
             B.enregistrer_session(db, rep, nom_banque, fin)
             db.execute("DELETE FROM reglages WHERE cle='connexion'")
-            db.commit()
         nom = "sync"
     if nom == "epargne":
         if d["site"] not in fenetre.SITES:
@@ -352,7 +351,7 @@ def action(nom, db, d):
             raise B.Erreur("Une lecture ou une synchro est déjà en cours.")
         try:
             comptes = fenetre.relever(d["site"])
-            with verrou:
+            with db.ecriture():
                 fenetre.enregistrer(db, d["site"], comptes, date.today().isoformat())
                 relais = base.lire_reglage(db, "relais")
             if relais:  # l'app hébergée reçoit les soldes lus ici, jamais ta connexion à la banque
@@ -364,7 +363,7 @@ def action(nom, db, d):
         if not synchro.acquire(blocking=False):
             raise B.Erreur("Une synchro est déjà en cours.")
         try:
-            bilan = B.synchroniser(db, verrou)
+            bilan = B.synchroniser(db)
             actualiser_changes()
             return {"bilan": bilan}
         finally:
@@ -424,9 +423,11 @@ class Page(BaseHTTPRequestHandler):
         activite = time.monotonic()
         self.invite, chemin = None, urlparse(self.path).path
         if not self.local and chemin.startswith("/api/") and chemin != "/api/associer":
-            with verrou:
-                ok = appareils.reconnu(bases["reel"], self.jeton)
-                self.invite = appareils.invite(bases["reel"], self.jeton) if ok else None
+            with bases["reel"].lecture() as l:
+                ok = appareils.reconnu(l, self.jeton)
+                self.invite = appareils.invite(l, self.jeton) if ok else None
+            if appareils.visites_en_attente():
+                fond.plus_tard(appareils.noter_visites, bases["reel"])
             if not ok:
                 self.close_connection = True
                 self.repondre(401, {"erreur": "Cet appareil n'est pas associé.", "associer": True})
@@ -449,52 +450,31 @@ class Page(BaseHTTPRequestHandler):
             return self.repondre(304 if self.headers.get("If-None-Match") == marque else 200, corps, genre, ETag=marque, Cache_Control="no-cache")
         if self.invite is None:
             return self.lire(u, q, bases.get(q.get("mode")))
-        with verrou:  # quel que soit le mode demandé, un invité ne lit que sa copie, refaite dès que ta base change
-            db = base.retenir(bases["reel"], ("invite", date.today(), *sorted(self.invite)), lambda: partage.extrait(bases["reel"], self.invite))
-        self.lire(u, q, db)
+        # Quel que soit le mode demandé, un invité ne lit que sa copie, refaite dès que tes comptes ou opérations changent.
+        v = moteur.vue(bases["reel"])
+        self.lire(u, q, v.garder(("invite", date.today(), *sorted(self.invite)), lambda: partage.extrait(v, self.invite)))
 
     def lire(self, u, q, db):
         try:
             if u.path == "/api/vivant":
                 return self.repondre(200, {"app": "mon-budget"})
             if u.path == "/api/etat" and self.invite is not None:
-                with verrou:
-                    e = partage.etat(db, q.get("mois"))
-                return self.repondre(200, {**e, "local": False, "heberge": HEBERGE})
+                return self.repondre(200, {**partage.etat(db, q.get("mois")), "local": False, "heberge": HEBERGE})
             if u.path == "/api/etat" and db:
-                with verrou:
-                    e = analyse.etat(db, q.get("mois"))
-                    if db is bases["reel"] and any(c["solde"] is not None for c in e["comptes"]):
-                        base.noter_patrimoine(db, e["aujourdhui"], e["patrimoine"])
-                    e["plan"] = plan.etablir(e["comptes"], e["essentiel"], e["trier"], e["objectifs"], e["vie"]["solde"], json.loads(base.lire_reglage(db, "plan", "{}")))
-                    e["livrets"] = [[n, round(t * 100, 2), p // 100] for n, _, t, p in plan.LIVRETS]
-                    e["cle"] = banque.configuree(bases["reel"])
-                    e["sessions"] = [dict(r) for r in db.execute("SELECT banque, fin FROM sessions")]
-                e["local"], e["heberge"] = self.local, HEBERGE
-                with verrou:
-                    relais = base.lire_reglage(bases["reel"], "relais")
-                e["relais"] = json.loads(relais)[0] if relais and self.local else None
-                return self.repondre(200, e)
+                return self.repondre(200, self.etat(db, q.get("mois")))
             if u.path == "/api/annee" and db:
-                with verrou:
-                    a = analyse.annee(db, int(q["an"]) if q.get("an") else None)
-                return self.repondre(200, a)
+                return self.repondre(200, moteur.annee(db, int(q["an"]) if q.get("an") else None))
             if u.path == "/api/flux" and db:
                 periode = q.get("periode", "mois")
                 if periode not in ("mois", "3", "6", "12"):
                     raise ValueError
-                with verrou:
-                    f = analyse.flux(db, periode, q.get("mois"))
-                return self.repondre(200, f)
+                return self.repondre(200, moteur.flux(db, periode, q.get("mois")))
             if u.path == "/api/remboursables" and db:
-                with verrou:
-                    return self.repondre(200, analyse.remboursables(db, int(q["id"])))
+                return self.repondre(200, moteur.remboursables(db, int(q["id"])))
             if u.path == "/api/operations" and db:
-                with verrou:
-                    return self.repondre(200, analyse.chercher(db, q.get("q", "")[:80], q.get("cat", ""), sens=q.get("sens", ""), periode=q.get("periode", "")))
+                return self.repondre(200, moteur.chercher(db, q.get("q", "")[:80], q.get("cat", ""), sens=q.get("sens", ""), periode=q.get("periode", "")))
             if u.path == "/api/export" and db:
-                with verrou:
-                    o = analyse.chercher(db, q.get("q", "")[:80], q.get("cat", ""), 10 ** 6, q.get("sens", ""), q.get("periode", ""))["operations"]
+                o = moteur.chercher(db, q.get("q", "")[:80], q.get("cat", ""), 10 ** 6, q.get("sens", ""), q.get("periode", ""))["operations"]
                 f = io.StringIO()
                 w = csv.writer(f, delimiter=";")
                 w.writerow(["Date", "Libellé", "Catégorie", "Compte", "Montant", "Ta part", "Note"])
@@ -504,27 +484,37 @@ class Page(BaseHTTPRequestHandler):
                 w.writerows([x["date"], sur(x["libelle"]), x["cat"], sur(x["compte"]), decimal(x.get("entier", x["montant"])), decimal(x["montant"]), sur(x.get("note", ""))] for x in o)
                 return self.repondre(200, ("\ufeff" + f.getvalue()).encode(), "text/csv", Content_Disposition='attachment; filename="operations.csv"')
             if u.path == "/api/appareils":
-                with verrou:
-                    l = partage.lister(bases["reel"])
-                    noms = analyse.noms_courts(analyse.lire_comptes(bases["reel"]))
+                l, noms = partage.lister(bases["reel"]), moteur.noms_courts(moteur.lire_comptes(bases["reel"]))
                 return self.repondre(200, {"appareils": l, "comptes": list(noms.items()), "permanent": PERMANENT, "service": str(WEB.parent / "mon-budget.service"), **appareils.reseau(PORT)} if self.local or HEBERGE else {"distant": True})
             if u.path == "/api/sauvegarde":
-                return self.repondre(200, sauvegarde.etat(bases["reel"], verrou) if self.local else {"distant": True})
+                return self.repondre(200, sauvegarde.etat(bases["reel"]) if self.local else {"distant": True})
             if u.path == "/api/titres" and db:
                 return self.repondre(200, mes_titres(db))
             if u.path in MARCHE:
                 return self.repondre(200, MARCHE[u.path](q))
             if u.path == "/api/banques":
-                with verrou:
-                    if not banque.configuree(bases["reel"]):
+                with bases["reel"].lecture() as l:
+                    if not banque.configuree(l):
                         raise banque.Erreur("Ajoute d'abord ta clé Enable Banking.")
-                    app_id = base.lire_reglage(bases["reel"], "app_id")
+                    app_id = base.lire_reglage(l, "app_id")
                 return self.repondre(200, banque.lister_banques(app_id))
         except banque.Erreur as e:
             return self.repondre(400, {"erreur": str(e)})
         except (KeyError, ValueError):
             return self.repondre(400, {"erreur": "Demande invalide."})
         self.repondre(404, {"erreur": "Introuvable."})
+
+    def etat(self, db, mois):
+        e = moteur.etat(db, mois)
+        with db.lecture() as l:
+            reglages = json.loads(base.lire_reglage(l, "plan", "{}"))
+            sessions = [dict(r) for r in l.execute("SELECT banque, fin FROM sessions")]
+        with bases["reel"].lecture() as l:
+            cle, relais = banque.configuree(l), base.lire_reglage(l, "relais")
+        return e | {
+            "plan": plan.etablir(e["comptes"], e["essentiel"], e["trier"], e["objectifs"], e["vie"]["solde"], reglages),
+            "livrets": [[n, round(t * 100, 2), p // 100] for n, _, t, p in plan.LIVRETS], "cle": cle, "sessions": sessions,
+            "local": self.local, "heberge": HEBERGE, "relais": json.loads(relais)[0] if relais and self.local else None}
 
     def do_POST(self):
         if self.refuse():
@@ -538,12 +528,10 @@ class Page(BaseHTTPRequestHandler):
         try:
             d, nom = json.loads(self.rfile.read(taille) or b"{}"), urlparse(self.path).path.removeprefix("/api/")
             if nom == "associer":
-                with verrou:
-                    jeton = appareils.associer(bases["reel"], d["code"], d.get("nom", ""))
+                jeton = appareils.associer(bases["reel"], d["code"], d.get("nom", ""))
                 return self.repondre(200, {}, Set_Cookie=f"mb={jeton}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict")
             if nom == "dissocier":
-                with verrou:
-                    appareils.oublier(bases["reel"], self.jeton)
+                appareils.oublier(bases["reel"], self.jeton)
                 return self.repondre(200, {}, Set_Cookie="mb=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
             if nom in SUR_PC and not self.local:
                 raise banque.Erreur("Cette action se fait sur le PC fixe.")
@@ -556,7 +544,8 @@ class Page(BaseHTTPRequestHandler):
 
 
 def empreinte():
-    return {f: f.stat().st_mtime_ns for f in sorted(Path(__file__).resolve().parent.glob("*.py"))}
+    ici = Path(__file__).resolve().parent
+    return {f: f.stat().st_mtime_ns for f in sorted((*ici.glob("*.py"), *ici.glob("*/*.py")))}
 
 
 def code_valide():
@@ -587,15 +576,12 @@ def synchro_de_fond():
     while True:
         time.sleep(attente)
         attente = 1200
-        with verrou:
-            dates = [r[0] or "" for r in db.execute("SELECT maj FROM comptes WHERE source='sync' AND uid IS NOT NULL")]
+        with db.lecture() as l:
+            dates = [r[0] or "" for r in l.execute("SELECT maj FROM comptes WHERE source='sync' AND uid IS NOT NULL")]
         if not dates or min(dates) > (datetime.now() - timedelta(hours=8)).isoformat() or not synchro.acquire(blocking=False):
             continue
         try:
-            banque.synchroniser(db, verrou)
-            with verrou:  # note le patrimoine du jour, pour la courbe
-                e = analyse.etat(db)
-                base.noter_patrimoine(db, e["aujourdhui"], e["patrimoine"])
+            banque.synchroniser(db)
         except Exception as e:  # réseau coupé, banque en panne : on réessaiera
             print("Synchro de fond :", type(e).__name__, flush=True)
             attente = 2 * 3600
@@ -604,14 +590,20 @@ def synchro_de_fond():
 
 
 def main():
-    bases["reel"], bases["demo"] = base.ouvrir(), demo.creer()
+    signal.signal(signal.SIGTERM, signal.default_int_handler)  # « kill » et systemd : même fermeture propre que Ctrl+C
+    try:
+        bases["reel"] = base.ouvrir()
+    except stockage.BaseIllisible as e:
+        sys.exit(str(e))
     try:
         s = ThreadingHTTPServer(("127.0.0.1", PORT), Page)
     except OSError as e:
         sys.exit(f"Impossible d'ouvrir le port {PORT} : {e}")
+    bases["demo"] = demo.creer()
     s.daemon_threads, s.relancer = True, False
+    fond.demarrer(bases["reel"])
     threading.Thread(target=surveiller, args=(s,), daemon=True).start()
-    threading.Thread(target=sauvegarde.en_continu, args=(bases["reel"], verrou), daemon=True).start()
+    threading.Thread(target=sauvegarde.en_continu, args=(bases["reel"],), daemon=True).start()
     threading.Thread(target=changes_de_fond, daemon=True).start()
     if PERMANENT:
         threading.Thread(target=synchro_de_fond, daemon=True).start()
@@ -619,11 +611,11 @@ def main():
     try:
         s.serve_forever()
     except KeyboardInterrupt:
-        return
+        pass
     s.server_close()
+    bases["reel"].close()  # laisse finir une écriture en cours, puis range le journal de SQLite dans la base
     if s.relancer:
-        with verrou:  # laisse finir une écriture en cours
-            os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve())])
+        os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve())])
 
 
 if __name__ == "__main__":

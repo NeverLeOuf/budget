@@ -1,76 +1,14 @@
-"""Stockage local (SQLite). Tous les montants sont des centimes entiers, dans la devise du compte."""
+"""Où sont les données, les réglages, et l'ajout d'opérations sans doublon. Les montants sont des centimes entiers, dans la devise du compte."""
 import os
-import sqlite3
 import subprocess
 from collections import defaultdict
 from datetime import date as Jour, timedelta
 from pathlib import Path
 
-from analyse import cle_marchand
+import stockage
+from moteur.classement import cle_marchand
 
 DOSSIER = Path(os.environ.get("BUDGET_DONNEES", Path.home() / ".local/share/mon-budget"))
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS comptes(
-  id TEXT PRIMARY KEY, nom TEXT NOT NULL, banque TEXT NOT NULL DEFAULT '',
-  type TEXT NOT NULL DEFAULT 'courant', solde INTEGER, solde_date TEXT,
-  source TEXT NOT NULL DEFAULT 'csv', uid TEXT, session TEXT, maj TEXT);
-CREATE TABLE IF NOT EXISTS operations(
-  id INTEGER PRIMARY KEY, compte TEXT NOT NULL REFERENCES comptes(id),
-  date TEXT NOT NULL, libelle TEXT NOT NULL, montant INTEGER NOT NULL, categorie TEXT);
-CREATE INDEX IF NOT EXISTS op_date ON operations(compte, date);
-CREATE TABLE IF NOT EXISTS regles(cle TEXT PRIMARY KEY, categorie TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, banque TEXT NOT NULL, fin TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS reglages(cle TEXT PRIMARY KEY, valeur TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS budgets(categorie TEXT PRIMARY KEY, montant INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS objectifs(id INTEGER PRIMARY KEY, nom TEXT NOT NULL, cible INTEGER NOT NULL, deja INTEGER NOT NULL, echeance TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS suivis(symbole TEXT PRIMARY KEY, nom TEXT NOT NULL, bas REAL, haut REAL);
-CREATE TABLE IF NOT EXISTS positions(id INTEGER PRIMARY KEY, symbole TEXT NOT NULL, nom TEXT NOT NULL, quantite REAL NOT NULL, pru REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS appareils(jeton TEXT PRIMARY KEY, nom TEXT NOT NULL, cree TEXT NOT NULL, vu TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS historique(jour TEXT PRIMARY KEY, total INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS historique_types(jour TEXT NOT NULL, type TEXT NOT NULL, total INTEGER NOT NULL, PRIMARY KEY(jour, type));
-CREATE TABLE IF NOT EXISTS changes(devise TEXT NOT NULL, jour TEXT NOT NULL, taux TEXT NOT NULL, PRIMARY KEY(devise, jour));
-"""
-# Ajoutées après coup : une base plus ancienne les reçoit à l'ouverture.
-COLONNES = [("comptes", "details", "TEXT"),
-            ("comptes", "part", "INTEGER NOT NULL DEFAULT 100"),  # ta part d'un compte joint, en %
-            ("comptes", "devise", "TEXT NOT NULL DEFAULT 'EUR'"),
-            ("operations", "note", "TEXT"), ("operations", "rembourse", "INTEGER"),  # la dépense que cette rentrée rembourse
-            ("operations", "supprimee", "INTEGER"),  # cachée, mais gardée : la prochaine synchro ne la rajoute pas
-            ("appareils", "comptes", "TEXT")]  # NULL : tes appareils ; sinon les seuls comptes montrés à un invité
-
-
-class Base(sqlite3.Connection):
-    """Une connexion qui retient les calculs tirés de la base, tant que la base n'a pas changé."""
-    memo = None
-
-    def version(self):
-        # total_changes : nos propres écritures ; data_version : celles d'un autre programme.
-        return self.total_changes, self.execute("PRAGMA data_version").fetchone()[0]
-
-
-def retenir(db, cle, calculer):
-    """Le résultat de calculer(), gardé jusqu'à la prochaine écriture. Il est partagé : ne jamais le modifier."""
-    if not isinstance(db, Base):
-        return calculer()
-    v = db.version()
-    if db.memo is None or db.memo[0] != v or len(db.memo[1]) > 60:
-        db.memo = (v, {})
-    m = db.memo[1]
-    if cle not in m:
-        m[cle] = calculer()
-    return m[cle]
-
-
-def noter_patrimoine(db, jour, patrimoine):
-    """Le patrimoine du jour, en tout et par type, pour les courbes. N'écrit que ce qui a changé : les calculs retenus restent valables."""
-    if dict(db.execute("SELECT type, total FROM historique_types WHERE jour=?", (jour,)).fetchall()) == {k: v for k, v in patrimoine.items() if k != "total"} \
-            and (db.execute("SELECT total FROM historique WHERE jour=?", (jour,)).fetchone() or [None])[0] == patrimoine["total"]:
-        return
-    db.execute("INSERT OR REPLACE INTO historique VALUES(?,?)", (jour, patrimoine["total"]))
-    db.execute("DELETE FROM historique_types WHERE jour=?", (jour,))
-    db.executemany("INSERT INTO historique_types VALUES(?,?,?)", [(jour, k, v) for k, v in patrimoine.items() if k != "total"])
-    db.commit()
 
 
 def ouvrir(chemin=None):
@@ -81,13 +19,7 @@ def ouvrir(chemin=None):
         chemin = DOSSIER / "budget.db"
         chemin.touch(mode=0o600)
         chemin.chmod(0o600)
-    db = sqlite3.connect(str(chemin), check_same_thread=False, factory=Base)
-    db.row_factory = sqlite3.Row
-    db.executescript(SCHEMA)
-    for table, colonne, genre in COLONNES:
-        if colonne not in [r[1] for r in db.execute(f"PRAGMA table_info({table})")]:
-            db.execute(f"ALTER TABLE {table} ADD COLUMN {colonne} {genre}")
-    return db
+    return stockage.ouvrir(chemin)
 
 
 def environnement():

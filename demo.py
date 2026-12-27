@@ -3,8 +3,8 @@ import json
 import random
 from datetime import date, timedelta
 
-import analyse
 import base
+import moteur
 
 
 def creer(aujourdhui=None):
@@ -76,12 +76,12 @@ def creer(aujourdhui=None):
     db.executemany("INSERT INTO budgets VALUES(?,?)", [("Courses", 28000), ("Restaurants", 9000), ("Jeux et loisirs", 4000)])
     db.executemany("INSERT INTO objectifs(nom,cible,deja,echeance) VALUES(?,?,?,?)", [
         ("Voyage au Japon", 250000, 90000, (auj + timedelta(days=300)).isoformat()), ("Matelas de sécurité", 400000, 320000, (auj + timedelta(days=200)).isoformat())])
-    final, pea = {t: sum(c["solde"] for c in analyse.lire_comptes(db, auj) if c["type"] == t) for t in ("courant", "epargne", "placement", "pret")}, 0
+    final, pea = {t: sum(c["solde"] for c in moteur.lire_comptes(db, auj) if c["type"] == t) for t in ("courant", "epargne", "placement", "pret")}, 0
     for n in range(0, 400):  # à rebours : l'épargne et le prêt avancent chaque mois, les titres bougent chaque jour
         mois = n // 30
         jour = {"courant": final["courant"] + (n % 30) * 2600 if n else final["courant"], "epargne": final["epargne"] - 24000 * mois,
                 "placement": final["placement"] - 9000 * mois - pea, "pret": final["pret"] - 14250 * mois}
         pea += h.randint(-7000, 8200)
-        base.noter_patrimoine(db, (auj - timedelta(days=n)).isoformat(), {"total": sum(jour.values()), **jour})
+        moteur.noter_patrimoine(db, (auj - timedelta(days=n)).isoformat(), {"total": sum(jour.values()), **jour})
     db.commit()
     return db

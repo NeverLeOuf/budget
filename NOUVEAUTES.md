@@ -2,6 +2,24 @@
 
 La section du haut est publiée en release à chaque fusion dans `main`, si sa version ne l'est pas encore.
 
+## 1.4.0
+
+Première étape vers la 2.0 : la base de données et le moteur de calcul. L'interface ne change pas.
+
+### Nouveautés
+
+- **Vitesse** : changer une catégorie ne recalcule plus tout l'historique, seulement le mois et le marchand concernés. Avec 20 000 opérations, la page suit en moins de 15 millièmes de seconde.
+- **Lire pendant une synchro** : l'app reste utilisable sur tous tes appareils pendant qu'elle enregistre.
+- **Mises à jour sûres** : avant de changer le format de tes données, l'app en garde une copie vérifiée. Si la mise à jour échoue, rien n'est modifié.
+- **Restaurer une sauvegarde** : une commande remet une copie en place sans effacer la base actuelle (voir le README).
+
+### Corrections
+
+- **Comptes en devises** : avec beaucoup d'opérations, un compte en dollars pouvait bloquer l'app plusieurs secondes à chaque modification.
+- **Modification refusée** : une saisie invalide pouvait être enregistrée à moitié. C'est désormais tout ou rien.
+- **Affichage** : ouvrir une page n'écrit plus jamais dans ta base.
+- **Publication** : une version n'est publiée que si tous les tests passent.
+
 ## 1.3.0
 
 ### Nouveautés
