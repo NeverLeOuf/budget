@@ -20,6 +20,9 @@ function el(tag, attrs = {}, ...enfants) {
 const formats = new Map(), format = (F, o) => { const k = F.name + JSON.stringify(o || 0); let f = formats.get(k); if (!f) formats.set(k, f = new F('fr-FR', o)); return f; };
 const nf = (v, o) => format(Intl.NumberFormat, o).format(v).replace(/^-/, '−\u2009');
 const euros = (c, d = 2) => masque ? '•••• €' : nf(c / 100, {style: 'currency', currency: 'EUR', minimumFractionDigits: d, maximumFractionDigits: d});
+// Un grand montant : les euros d'abord, les centimes en retrait. Les chiffres gardent tous la même largeur.
+const montantFin = c => { if (masque) return ['•••• €']; const [, a, b] = /^(.*?)(,\d\d.*)$/.exec(euros(c)); return [a, el('span.cents', {}, b)]; };
+const enDevise = c => c.devise && c.devise !== 'EUR' && c.origine !== null && c.origine !== undefined ? masque ? `en ${c.devise}` : `${prix(c.origine / 100, c.devise)}, au taux de la BCE` : '';
 const eur = (v, d = 0) => nf(v, {style: 'currency', currency: 'EUR', minimumFractionDigits: d, maximumFractionDigits: d}); // simulations : jamais masqué
 const prix = (v, devise) => devise && !/^\^/.test(devise) ? nf(v, {style: 'currency', currency: devise, currencyDisplay: 'narrowSymbol', maximumFractionDigits: v < 10 ? 4 : 2}) : nf(v, {maximumFractionDigits: 2});
 const pct = (v, d = 1, signe = true) => nf(v, {style: 'percent', minimumFractionDigits: d, maximumFractionDigits: d, signDisplay: signe ? 'exceptZero' : 'auto'});
@@ -28,9 +31,23 @@ const jour = (s, o = {day: 'numeric', month: 'long'}) => format(Intl.DateTimeFor
 const court = s => jour(s, {day: 'numeric', month: 'short'});
 const LONG = {day: 'numeric', month: 'long', year: 'numeric'};
 const nomMois = m => { const t = jour(m + '-01', {month: 'long', year: 'numeric'}); return t[0].toUpperCase() + t.slice(1); };
-const iso = t => new Date(t * 1000).toISOString().slice(0, 10);
+const iso = t => new Date(t * 1000).toLocaleDateString('sv'); // le jour ici, pas à Londres
 const ilya = t => { const m = Math.max(1, Math.round((Date.now() / 1000 - t) / 60)); return m < 60 ? `il y a ${m} min` : m < 1440 ? `il y a ${Math.round(m / 60)} h` : 'le ' + court(iso(t)); };
-const nombre = s => { const v = parseFloat(String(s).replace(/[\s\u202f\u00a0\u2009]/g, '').replace('−', '-').replace(',', '.')); return Number.isFinite(v) ? v : 0; };
+// Même lecture que argent.py : « 1.250,40 » et « 1 250,40 » valent mille deux cent cinquante. milliers : « 1.250 » aussi (un montant, pas un taux).
+function lireNombre(s, milliers) {
+  let t = String(s).replace(/[^\d,.\-−]/g, '').replace('−', '-'); const moins = t.startsWith('-'); if (moins) t = t.slice(1);
+  if (!/^[\d.,]*\d[\d.,]*$/.test(t)) return null;
+  if (t.includes(',') && t.includes('.')) { const v = t.lastIndexOf(',') > t.lastIndexOf('.') ? ',' : '.'; if (t.split(v).length > 2) return null; t = t.split(v === ',' ? '.' : ',').join('').replace(v, '.'); }
+  else if (t.split(/[.,]/).length > 2 || milliers && /^[1-9]\d{0,2}[.,]\d{3}$/.test(t)) { if (!/^\d{1,3}([.,]\d{3})+$/.test(t)) return null; t = t.replace(/[.,]/g, ''); }
+  return (moins ? '-' : '') + t.replace(',', '.');
+}
+const nombre = (s, milliers) => Number(lireNombre(s, milliers) ?? 0) || 0;
+// Un montant tapé -> centimes entiers, chiffre par chiffre : aucun passage par une virgule flottante.
+function centimes(s) {
+  const t = lireNombre(s, true); if (t === null) return null;
+  const [, moins, a, b] = /^(-?)(\d*)\.?(\d*)$/.exec(t), c = Number(a + (b + '00').slice(0, 2)) + (b[2] >= '5' ? 1 : 0);
+  return Number.isSafeInteger(c) ? moins ? -c || 0 : c : null;
+}
 const variation = (v, suite = '') => el('span', {className: 'var ' + (v > 0 ? 'plus' : v < 0 ? 'moins' : '')}, (v > 0 ? '▲ ' : v < 0 ? '▼ ' : '') + pct(Math.abs(v), 2, false) + suite);
 
 let finMessage;

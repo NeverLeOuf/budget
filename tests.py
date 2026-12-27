@@ -5,7 +5,7 @@ from pathlib import Path
 
 os.environ["BUDGET_DONNEES"] = tempfile.mkdtemp()
 os.environ["BUDGET_PORT"] = "8799"
-import analyse, banque, base, bourse, demo, fenetre, sauvegarde, serveur
+import analyse, argent, banque, base, bourse, demo, devises, fenetre, sauvegarde, serveur
 
 AUJ = date(2026, 12, 23)
 
@@ -17,11 +17,11 @@ class Tests(unittest.TestCase):
 
     def test_csv(self):
         sg = 'Compte;123\nSolde;100\n\nDate de l\'opération;Libellé;Détail de l\'écriture;Montant de l\'opération;Devise\n12/12/2026;CARTE;CARTE X1 LIDL;-12,50;EUR\n'.encode("cp1252")
-        self.assertEqual(banque.lire_csv(sg), ([("2026-12-12", "CARTE X1 LIDL", -1250)], 0))
+        self.assertEqual(banque.lire_csv(sg), ([("2026-12-12", "CARTE X1 LIDL", -1250)], 0, "EUR"))
         bourso = 'dateOp;dateVal;label;category;categoryParent;supplierFound;amount;comment;accountNum\n2026-12-01;2026-12-01;"VIR; TEST";x;y;z;1 200,00;;1\n'.encode()
         self.assertEqual(banque.lire_csv(bourso)[0], [("2026-12-01", "VIR; TEST", 120000)])
         fort = 'Date opération;Date valeur;libellé;Débit;Crédit;\n01/12/2026;01/12/2026;EDF;-40,00;;\n02/12/2026;02/12/2026;PAIE;;900,00;\nTotal;;;;;\n'.encode()
-        self.assertEqual(banque.lire_csv(fort), ([("2026-12-01", "EDF", -4000), ("2026-12-02", "PAIE", 90000)], 1))
+        self.assertEqual(banque.lire_csv(fort), ([("2026-12-01", "EDF", -4000), ("2026-12-02", "PAIE", 90000)], 1, None))
         with self.assertRaises(banque.Erreur):
             banque.lire_csv(b"bonjour;rien\n1;2\n")
 
@@ -367,7 +367,9 @@ class Tests(unittest.TestCase):
             self.assertEqual(code("/api/etat?mode=demo", Host="pirate.example")[0], 403)
             self.assertEqual(code("/api/etat?mode=demo", Origin="https://pirate.example")[0], 403)
             self.assertEqual(code("/../base.py")[0], 404)
-            self.assertEqual(code("/api/marches", Sec_Fetch_Site="cross-site")[0], 403)
+            for site in ("cross-site", "same-site"):  # same-site : une autre app ouverte sur ce PC, à un autre port
+                self.assertEqual(code("/api/etat?mode=demo", Sec_Fetch_Site=site)[0], 403)
+            self.assertEqual(code("/api/budget", {"mode": "reel"}, X_Budget="1", Content_Length="-1")[0], 403)
             for f in ("socle", "graphes", "argent", "bourse", "outils", "app"): self.assertEqual(code(f"/{f}.js")[0], 200)
             for a, corps, attendu in (("budget", {"categorie": "Courses", "montant": "250,50"}, 200), ("budget", {"categorie": "Rien", "montant": "2"}, 400),
                     ("objectif", {"nom": "Permis", "cible": "1500", "deja": "", "echeance": "2099-01-01"}, 200), ("objectif", {"nom": "X", "cible": "1500", "echeance": "2001-01-01"}, 400),
@@ -441,8 +443,12 @@ class Tests(unittest.TestCase):
             for a in ("epargne", "cle", "connexion", "retour", "code", "appareil-supprimer"):
                 self.assertEqual(code("/api/" + a, {"mode": "reel"}, **k)[0], 400, a)
             self.assertEqual(set(json.loads(code("/api/appareils", **k)[1])), {"distant"})
+            self.assertEqual(code("/api/associer", {"code": "1" * 5000})[0], 403)  # un inconnu n'envoie pas plus qu'un code
             self.assertEqual(code("/api/dissocier", {}, **k)[0], 200)
             self.assertEqual(code("/api/etat?mode=demo", **k)[0], 401)
+            r = code("/api/associer", {"code": appareils.nouveau_code(), "nom": "Perdu"}); k = {"Cookie": r[2].split(";")[0]}
+            serveur.bases["reel"].execute("UPDATE appareils SET vu='2020-01-01T00:00'")
+            self.assertEqual(code("/api/etat?mode=demo", **k)[0], 401)  # sans visite depuis six mois
             c = appareils.nouveau_code(); appareils._code["fin"] = time.monotonic() - 1
             self.assertEqual(code("/api/associer", {"code": c, "nom": "x"})[0], 400)
         finally:
@@ -491,13 +497,125 @@ class Tests(unittest.TestCase):
         finally:
             s.shutdown()
 
+    def test_argent_exact(self):
+        for t, c in {"1.250": 125000, "1,234": 123400, "1.234.567": 123456700, "0,285": 29, "(12,30)": -1230, "12,30-": -1230, "−5": -500, "0.1": 10, 19.99: 1999}.items():
+            self.assertEqual(argent.centimes(t), c, t)
+        for faux in ("2026-12-01", "1.2.3", "12.34,5,6", "", "abc", None, float("inf"), "9" * 20):
+            with self.assertRaises(ValueError, msg=faux):
+                argent.centimes(faux)
+        self.assertEqual(argent.centimes("12.345", milliers=False), 1235)  # montant de l'API, trois décimales
+        self.assertEqual(serveur.nombre("1.250"), 1.25)  # une quantité de titres n'est pas un prix
+        self.assertEqual((argent.part(-101, 50), argent.part(101, 50), argent.part(103, 50)), (-51, 51, 52))
+        self.assertEqual(sum(argent.centimes("0.1") for _ in range(1000)), 10000)
+
+    def test_devises(self):
+        """Des dollars ne sont jamais additionnés à des euros : convertis au taux du jour, ou laissés de côté et signalés."""
+        db = base.ouvrir(":memory:")
+        db.executemany("INSERT INTO comptes(id,nom,type,solde,devise,part) VALUES(?,?,'courant',?,?,?)", [("e", "Euros", 100000, "EUR", 100), ("d", "Dollars", 22000, "USD", 50), ("x", "Francs", 5000, "CHF", 100)])
+        db.executemany("INSERT INTO changes VALUES('USD',?,?)", [("2026-12-01", "1.25"), ("2026-12-22", "1.10")])
+        db.executemany("INSERT INTO operations(compte,date,libelle,montant) VALUES(?,?,?,?)", [("d", "2026-12-02", "CARTE LIDL", -5000), ("d", "2026-12-20", "CARTE LIDL", -1000), ("x", "2026-12-02", "CARTE LIDL", -900),
+            ("e", "2026-12-22", "VIR VERS DOLLARS", -10000), ("d", "2026-12-22", "VIR RECU EUROS", 10900)])
+        e = analyse.etat(db, "2026-12", AUJ)
+        self.assertEqual({c["id"]: c["solde"] for c in e["comptes"]}, {"e": 100000, "d": 10000, "x": None})
+        self.assertEqual((e["patrimoine"]["total"], e["total"]), (110000, 2000))  # le 20, le dernier taux a 19 jours : trop vieux
+        self.assertEqual([a["devise"] for a in e["alertes"] if a["type"] == "change"], ["CHF"])
+        self.assertEqual(sorted(o["cat"] for o in e["operations"]), ["Courses", "Virement interne", "Virement interne"])  # 99,09 € reçus pour 100 € envoyés
+        with self.assertRaises(banque.Erreur):
+            banque.lire_csv(b"Date,Description,Amount,Currency\n2026-12-01,A,-10.00,EUR\n2026-12-02,B,-10.00,USD\n")
+        xml = b'<Cube><Cube time="2026-12-24"><Cube currency="USD" rate="1.0695"/></Cube><Cube time="2026-12-23"><Cube currency="USD" rate="1.07"/></Cube></Cube>'
+        self.assertEqual(devises.lire_xml(xml), {"USD": [("2026-12-24", "1.0695"), ("2026-12-23", "1.07")]})
+        import io, zipfile
+        z = io.BytesIO()
+        with zipfile.ZipFile(z, "w") as f:
+            f.writestr("h.csv", "Date,USD,CHF,\n2026-12-23,1.07,N/A,\n2026-12-22,1.06,0.93,\n")
+        demandes = []
+        self.assertTrue(devises.actualiser(db, threading.RLock(), lambda u: demandes.append(u) or z.getvalue(), force=True))
+        self.assertTrue(demandes[0].endswith(".zip"))
+        self.assertEqual(db.execute("SELECT jour, taux FROM changes WHERE devise='CHF'").fetchall()[0][:], ("2026-12-22", "0.93"))
+        self.assertEqual(next(c["solde"] for c in analyse.etat(db, "2026-12", AUJ)["comptes"] if c["id"] == "x"), 5376)
+        self.assertFalse(devises.actualiser(base.ouvrir(":memory:"), threading.RLock(), None))  # tout en euros : aucune demande
+
+    def test_synchro_devise(self):
+        t = lambda d, m: {"booking_date": "2026-12-01", "credit_debit_indicator": "DBIT", "transaction_amount": {"currency": d, "amount": m}}
+        def faux(app_id, methode, chemin, corps=None, **p):
+            return {"balances": [{"balance_type": "CLBD", "balance_amount": {"amount": "500.10", "currency": "USD"}}]} if chemin.endswith("balances") else {"transactions": [t("USD", "10"), t("XXX", "5"), t("EUR", "3")]}
+        vrai, banque.appeler = banque.appeler, faux
+        try:
+            solde, devise, ops, _, ecartees = banque.telecharger("a", "u", "2026-12-01", "EUR")
+        finally:
+            banque.appeler = vrai
+        self.assertEqual((solde, devise, [o[2] for o in ops], ecartees), (50010, "USD", [-1000, -500], 1))
+
+    def test_ancienne_base(self):
+        """Une base d'avant les devises s'ouvre sans rien perdre, et vaut le même patrimoine."""
+        import sqlite3
+        f = Path(tempfile.mkdtemp()) / "v1.db"
+        a = sqlite3.connect(f)
+        a.executescript("""CREATE TABLE comptes(id TEXT PRIMARY KEY, nom TEXT NOT NULL, banque TEXT NOT NULL DEFAULT '', type TEXT NOT NULL DEFAULT 'courant', solde INTEGER, solde_date TEXT, source TEXT NOT NULL DEFAULT 'csv', uid TEXT, session TEXT, maj TEXT);
+            CREATE TABLE operations(id INTEGER PRIMARY KEY, compte TEXT NOT NULL, date TEXT NOT NULL, libelle TEXT NOT NULL, montant INTEGER NOT NULL, categorie TEXT);
+            CREATE TABLE historique(jour TEXT PRIMARY KEY, total INTEGER NOT NULL);
+            INSERT INTO comptes(id,nom,solde) VALUES('a','A',12345); INSERT INTO operations(compte,date,libelle,montant) VALUES('a','2026-12-02','LIDL',-999); INSERT INTO historique VALUES('2026-12-01',11111);""")
+        a.close()
+        for _ in range(2):  # rouvrir ne change rien
+            db = base.ouvrir(f)
+            e = analyse.etat(db, "2026-12", AUJ)
+            self.assertEqual((e["patrimoine"]["total"], e["total"], e["historique"], e["comptes"][0]["devise"]), (12345, 999, [["2026-12-01", 11111]], "EUR"))
+            db.close()
+
+    def test_calculs_gardes(self):
+        """Un calcul gardé en mémoire disparaît à la moindre écriture, même faite par un autre programme."""
+        import sqlite3
+        f = Path(tempfile.mkdtemp()) / "x.db"
+        db = base.ouvrir(f)
+        db.execute("INSERT INTO comptes(id,nom,type,solde) VALUES('a','A','courant',1000)")
+        base.ajouter_operations(db, "a", [("2026-12-02", "LIDL", -500)])
+        db.commit()
+        total = lambda: analyse.etat(db, "2026-12", AUJ)["total"]
+        self.assertEqual(total(), 500)
+        self.assertIs(analyse.charger(db), analyse.charger(db))
+        db.execute("UPDATE operations SET montant=-700"); db.commit()
+        self.assertEqual(total(), 700)
+        autre = sqlite3.connect(f); autre.execute("UPDATE operations SET montant=-900"); autre.commit(); autre.close()
+        self.assertEqual(total(), 900)
+        p = analyse.etat(db, aujourdhui=AUJ)["patrimoine"]
+        base.noter_patrimoine(db, "2026-12-23", p); v = db.version()
+        base.noter_patrimoine(db, "2026-12-23", p)
+        self.assertEqual(db.version(), v)  # rien de neuf : rien d'écrit
+
+    def test_portefeuille_au_centime(self):
+        cours = {"A": 33.335, "B": 10.005, "C": 0.1}
+        g = lambda s, *a: {"pts": [[0, 1, 1]], "devise": "EUR", "dividendes": [[0, .1]]}
+        avant = bourse.cotes, bourse.graphe
+        bourse.cotes = lambda l: [{"symbole": s, "prix": cours[s], "devise": "EUR", "jour": 0.0, "mini": [], "genre": "EQUITY"} for s in l]
+        bourse.graphe = g
+        try:
+            p = bourse.portefeuille([{"id": i, "symbole": s, "nom": s, "quantite": q, "pru": 1} for i, (s, q) in enumerate((("A", 1), ("B", 1), ("C", 3)))])
+            self.assertEqual(([l["valeur"] for l in p["lignes"]], p["total"], p["cout"], p["jour"]), ([3334, 1001, 30], 4365, 500, 0))
+            db = demo.creer(AUJ)
+            avant_total = analyse.etat(db, aujourdhui=AUJ)["patrimoine"]["total"]
+            cours.update({"CW8.PA": 500, "AI.PA": 160, "TTE.PA": 60, "MC.PA": 1, "AIR.PA": 1, "ASML.AS": 1, "AAPL": 1})
+            serveur.action("titres-patrimoine", db, {"oui": True})
+            self.assertEqual((serveur.mes_titres(db)["portefeuille"]["compte"], analyse.etat(db, aujourdhui=AUJ)["patrimoine"]["total"] - avant_total), (True, 368000))
+            serveur.action("titres-patrimoine", db, {})
+            self.assertEqual(analyse.etat(db, aujourdhui=AUJ)["patrimoine"]["total"], avant_total)
+        finally:
+            bourse.cotes, bourse.graphe = avant
+
+    def test_rythme_du_mois(self):
+        db = base.ouvrir(":memory:")
+        db.execute("INSERT INTO comptes(id,nom,type,solde) VALUES('a','A','courant',0)")
+        base.ajouter_operations(db, "a", [(f"2026-{m:02}-{j:02}", "LIDL", -v) for m in (8, 9, 10, 11) for j, v in ((5, 1000), (28, 3000))] + [("2026-12-05", "LIDL", -2000)])
+        r = analyse.etat(db, "2026-12", AUJ)["rythme_mois"]
+        self.assertEqual((len(r["jours"]), r["jours"][-1], r["habitude"][22], r["habitude"][-1], r["prevu"]), (23, 2000, 1000, 4000, 5000))
+        self.assertIsNone(analyse.etat(db, "2026-11", AUJ)["rythme_mois"]["prevu"])  # mois fini : rien à prévoir
+
     def test_part_et_remboursement(self):
         db = base.ouvrir(":memory:")
         db.executemany("INSERT INTO comptes(id,nom,type,solde,part) VALUES(?,?,'courant',?,?)", [("a", "A", 100000, 100), ("j", "Joint", 40001, 50)])
         db.executemany("INSERT INTO operations(id,compte,date,libelle,montant,categorie) VALUES(?,?,?,?,?,?)", [
             (1, "j", "2026-12-02", "LIDL", -6000, None), (2, "a", "2026-11-10", "DENTISTE", -30000, "Santé"), (3, "a", "2026-12-05", "VIR MUTU EXEMPLE", 20000, None), (4, "a", "2026-12-06", "SALAIRE", 200000, None)])
         e = analyse.etat(db, "2026-12", AUJ)
-        self.assertEqual((e["patrimoine"]["total"], e["depenses"][0]["total"]), (120000, 3000))  # la moitié du joint
+        self.assertEqual((e["patrimoine"]["total"], e["depenses"][0]["total"]), (120001, 3000))  # la moitié du joint, 200,005 € arrondis à 200,01 €
         o = next(o for o in e["operations"] if o["id"] == 1)
         self.assertEqual((o["montant"], o["entier"]), (-3000, -6000))
         self.assertEqual(analyse.chercher(db, "60,00", aujourdhui=AUJ)["n"], 1)

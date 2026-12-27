@@ -9,7 +9,7 @@ import analyse
 
 # nom, taux net, plafond de versement. Service-public, depuis le 1er août 2026 ; révision possible le 1er février 2027.
 LIVRETS = [("LEP", r"\bLEP\b|EPARGNE POPULAIRE", .025, 1000000), ("Livret Jeune", r"LIVRET JEUNE", .017, 160000),
-           ("Livret A", r"LIVRET A\b|LIVRET BLEU", .017, 2295000), ("LDDS", r"\bLDDS?\b|DEVELOPPEMENT DURABLE", .017, 1200000)]
+           ("Livret A", r"LIVRET A\b|LIVRET BLEU", analyse.TAUX_LIVRET_A, 2295000), ("LDDS", r"\bLDDS?\b|DEVELOPPEMENT DURABLE", .017, 1200000)]
 REVISION = date(2027, 2, 1)  # au-delà, l'app demande de vérifier les taux ci-dessus
 IMPOT = .314  # intérêts d'un livret bancaire ordinaire ; les livrets réglementés en sont exonérés
 CHER = .04  # au-delà, rembourser un prêt rapporte plus, sans risque, que n'importe quel livret

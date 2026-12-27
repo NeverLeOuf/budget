@@ -4,13 +4,15 @@ const NOTES = {LEP: 'Sous condition : revenu fiscal de référence jusqu’à 23
 // Taux et plafonds viennent de plan.py : un seul endroit à tenir à jour.
 const livretsConnus = () => (E?.livrets || []).map(l => [...l, NOTES[l[0]]]);
 const PS = .186, PFU = .314;
-const placement = type => (E?.patrimoine?.[type] || 0) / 100;
+// Montants masqués : les outils s'ouvrent sur des exemples, sinon leurs champs montreraient tes vrais soldes.
+const placement = type => masque ? 0 : (E?.patrimoine?.[type] || 0) / 100;
+const moyennes = () => masque ? null : E?.essentiel;
 // Formulaire à gauche, résultat recalculé à chaque frappe à droite.
 function simulateur(champs, calcul, note) {
   const sortie = el('.resultat', {ariaLive: 'polite'});
   const f = el('form', {onsubmit: ev => ev.preventDefault(), oninput: () => maj()}, champs.map(([n, t, v, suf]) => champ(n, {value: String(v).replace('.', ','), inputMode: 'decimal'}, t + (suf ? ` (${suf})` : ''))));
-  const maj = () => { const v = Object.fromEntries(champs.map(([n]) => [n, nombre(f.elements[n].value)])); sortie.replaceChildren(...[calcul(v)].flat(2).filter(Boolean)); };
-  maj(); f.prepend(el('h2', {}, 'Tes chiffres')); return [el('.deux', {}, f, sortie), note && el('p.a-savoir', {}, el('b', {}, 'À savoir. '), note)];
+  const maj = () => { const v = Object.fromEntries(champs.map(([n, , , suf]) => [n, nombre(f.elements[n].value, suf === '€')])); sortie.replaceChildren(...[calcul(v)].flat(2).filter(Boolean)); };
+  maj(); f.prepend(el('h2', {}, 'Tes chiffres'), masque ? el('p.doux', {}, 'Montants masqués : ce sont des exemples.') : ''); return [el('.deux', {}, f, sortie), note && el('p.a-savoir', {}, el('b', {}, 'À savoir. '), note)];
 }
 const borne = (v, a, b) => Math.min(b, Math.max(a, v));
 const dans = m => { const d = new Date(); d.setMonth(d.getMonth() + m); return +d; };
@@ -40,7 +42,7 @@ const OUTILS = {
     voir(); return [el('.outils', {}, rechercheTitre(t => { titre = t; voir(); }, 'Changer de titre')), zone];
   }],
 
-  securite: ['Matelas de sécurité', 'Combien de mois je peux tenir ?', () => { const x = E?.essentiel; return simulateur([['depense', 'Dépenses par mois', x ? Math.round(x.depenses / 100) : 1000, '€'], ['epargne', 'Épargne disponible', Math.round(placement('epargne')), '€'], ['mois', 'Mois à couvrir', 3, 'mois'], ['effort', 'Mise de côté mensuelle', 100, '€']], v => {
+  securite: ['Matelas de sécurité', 'Combien de mois je peux tenir ?', () => { const x = moyennes(); return simulateur([['depense', 'Dépenses par mois', x ? Math.round(x.depenses / 100) : 1000, '€'], ['epargne', 'Épargne disponible', Math.round(placement('epargne')), '€'], ['mois', 'Mois à couvrir', 3, 'mois'], ['effort', 'Mise de côté mensuelle', 100, '€']], v => {
     const cible = v.depense * v.mois, manque = Math.max(0, cible - v.epargne), tenu = v.depense ? v.epargne / v.depense : 0;
     return [el('.geant', {}, nf(tenu, {maximumFractionDigits: 1}) + ' mois'), el('p', {}, `C'est le temps que ton épargne disponible couvre à ce niveau de dépenses.`), el('.rail', {style: 'margin:14px 0'}, el('i', {style: `width:${cible ? Math.min(100, 100 * v.epargne / cible) : 100}%;background:var(--s3)`})),
       el('.chiffres', {}, chiffre(eur(cible), `pour couvrir ${v.mois} mois`), chiffre(eur(manque), 'à mettre de côté'), chiffre(manque ? v.effort ? Math.ceil(manque / v.effort) + ' mois' : 'jamais' : 'Atteint', 'pour y arriver à ce rythme'))];
@@ -53,7 +55,7 @@ const OUTILS = {
   }, 'Taux en vigueur depuis le 1er août 2026, révisables au 1er février 2027. Un seul livret de chaque type par personne.')].flat()); voir();
     return [el('.outils', {}, el('label', {style: 'display:flex;align-items:center;gap:8px'}, el('input', {type: 'checkbox', style: 'min-height:20px', onchange: ev => { lep = ev.target.checked; voir(); }}), 'J’ai droit au LEP'), el('label', {style: 'display:flex;align-items:center;gap:8px'}, el('input', {type: 'checkbox', checked: true, style: 'min-height:20px', onchange: ev => { jeune = ev.target.checked; voir(); }}), 'J’ai entre 12 et 25 ans')), z]; }],
 
-  pret: ['Rembourser ou placer ?', 'Que faire d’une somme quand on a un prêt', () => { const p = (E?.comptes || []).filter(c => c.type === 'pret' && c.solde), d = p.length === 1 && p[0].details || {}; return simulateur([['reste', 'Reste à rembourser', Math.round(-placement('pret')) || 5000, '€'], ['taux', 'Taux du prêt', d.taux ?? 1.5, '%'], ['mensualite', 'Mensualité hors assurance', d.mensualite ? d.mensualite / 100 : 150, '€'], ['somme', 'Somme disponible', 1000, '€'], ['placement', 'Rendement net d’un placement', 1.7, '%']], v => {
+  pret: ['Rembourser ou placer ?', 'Que faire d’une somme quand on a un prêt', () => { const p = (masque ? [] : E?.comptes || []).filter(c => c.type === 'pret' && c.solde), d = p.length === 1 && p[0].details || {}; return simulateur([['reste', 'Reste à rembourser', Math.round(-placement('pret')) || 5000, '€'], ['taux', 'Taux du prêt', d.taux ?? 1.5, '%'], ['mensualite', 'Mensualité hors assurance', d.mensualite ? d.mensualite / 100 : 150, '€'], ['somme', 'Somme disponible', 1000, '€'], ['placement', 'Rendement net d’un placement', 1.7, '%']], v => {
     const duree = cap => { let c = cap, i = 0, n = 0; const t = v.taux / 1200; while (c > .005 && n < 1200) { const x = c * t; if (x >= v.mensualite) return null; i += x; c = c + x - Math.min(v.mensualite, c + x); n++; } return {i, n}; };
     const a = duree(v.reste), b = duree(Math.max(0, v.reste - v.somme)); if (!a || !v.mensualite) return el('p', {}, 'La mensualité ne couvre pas les intérêts : vérifie les chiffres.');
     const eco = a.i - b.i, gain = Math.min(v.somme, v.reste) * ((1 + v.placement / 100) ** (a.n / 12) - 1);
@@ -70,7 +72,7 @@ const OUTILS = {
     return [el('.geant.moins', {}, '− ' + eur(perte)), el('p', {}, `soit ${pct(tot ? perte / tot : 0, 0, false)} de ton argent total.`), duel([['Ton argent aujourd’hui', tot, eur(tot), 'var(--s1)'], ['Après la chute', tot - perte, eur(tot - perte), 'var(--s2)']]), el('.chiffres', {}, chiffre(pct(1 / (1 - c) - 1, 0), 'de hausse nécessaire pour revenir au départ'), chiffre(nf(an, {maximumFractionDigits: 1}) + ' ans', `pour y revenir à ${nf(v.reprise)} % par an`))];
   }, 'À titre de repère, les grands indices ont perdu environ un tiers début 2020 et plus de la moitié entre 2007 et 2009. Si ce chiffre t’empêcherait de dormir, la part en Bourse est trop élevée.')],
 
-  liberte: ['Indépendance financière', 'De combien faut-il disposer pour vivre de son épargne ?', () => { const x = E?.essentiel; return simulateur([['depense', 'Dépenses par mois', x ? Math.round(x.depenses / 100) : 1500, '€'], ['deja', 'Déjà placé', Math.max(0, Math.round(placement('epargne') + placement('placement'))), '€'], ['mensuel', 'Investi chaque mois', 300, '€'], ['taux', 'Rendement après inflation', 4, '%'], ['retrait', 'Retrait annuel du capital', 3.5, '%']], v => {
+  liberte: ['Indépendance financière', 'De combien faut-il disposer pour vivre de son épargne ?', () => { const x = moyennes(); return simulateur([['depense', 'Dépenses par mois', x ? Math.round(x.depenses / 100) : 1500, '€'], ['deja', 'Déjà placé', Math.max(0, Math.round(placement('epargne') + placement('placement'))), '€'], ['mensuel', 'Investi chaque mois', 300, '€'], ['taux', 'Rendement après inflation', 4, '%'], ['retrait', 'Retrait annuel du capital', 3.5, '%']], v => {
     const cible = v.depense * 12 / (Math.max(.5, v.retrait) / 100), m = (1 + v.taux / 100) ** (1 / 12); let a = v.deja, n = 0; const pts = [[dans(0), a]]; while (a < cible && n < 960) { a = a * m + v.mensuel; n++; pts.push([dans(n), a]); }
     return [el('.geant', {}, eur(cible)), el('p', {}, n >= 960 ? 'Hors d’atteinte en 80 ans avec ces chiffres.' : `Atteint dans environ ${Math.ceil(n / 12)} ans, en euros d'aujourd'hui.`), pts.length > 2 && courbes({nom: 'Chemin vers l’indépendance', format: euroF, zero: true, aire: true, date: anMois, series: [{nom: 'Capital', couleur: 'var(--s1)', pts}]})];
   }, 'Le résultat change énormément selon le rendement choisi : essaie plusieurs valeurs. Retirer 3 à 4 % par an est un repère discuté, pas une garantie. Calcul avant impôts.'); }]

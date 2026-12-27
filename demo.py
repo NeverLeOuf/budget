@@ -3,6 +3,7 @@ import json
 import random
 from datetime import date, timedelta
 
+import analyse
 import base
 
 
@@ -18,6 +19,14 @@ def creer(aujourdhui=None):
     db.execute("UPDATE comptes SET part=50 WHERE id='c2'")
     db.execute("UPDATE comptes SET details=? WHERE id='c4'", (json.dumps({"initial": 1200000, "mensualite": 14250, "taux": 1.1,
                "prochaine": (auj + timedelta(days=21)).isoformat(), "fin": (auj + timedelta(days=1830)).isoformat()}),))
+    # Un compte en dollars et des titres : la conversion et la répartition se voient aussi dans l'exemple.
+    db.executemany("INSERT INTO comptes(id,nom,banque,type,solde,solde_date,source,maj,devise) VALUES(?,?,?,?,?,?,'demo',?,?)", [
+        ("c5", "Livret A", "Banque A (exemple)", "epargne", 640000, auj.isoformat(), auj.isoformat(), "EUR"),
+        ("c6", "PEA", "Banque B (exemple)", "placement", 985000, auj.isoformat(), auj.isoformat(), "EUR"),
+        ("c7", "Compte voyage", "Banque C (exemple)", "courant", 21000, auj.isoformat(), auj.isoformat(), "USD")])
+    db.executemany("INSERT INTO changes VALUES('USD',?,?)", [((auj - timedelta(days=n)).isoformat(), f"{1.12 + (n * 7 % 23) / 1000:.4f}") for n in range(300)])
+    db.executemany("INSERT INTO operations(compte,date,libelle,montant) VALUES('c7',?,?,?)", [
+        ((auj - timedelta(days=j)).isoformat(), t, m) for j, t, m in ((1, "CARTE COFFEE SHOP NEW YORK RESTAURANT", -1450), (8, "CARTE AMAZON.COM", -3999))])
     # Dates relatives à aujourd'hui, pour que l'exemple soit toujours parlant.
     fixes = [(9, "VIR RECU SALAIRE ENTREPRISE EXEMPLE", 178000, "c1"),
              (-5, "VIR SEPA LOYER AGENCE EXEMPLE", -56000, "c1"),
@@ -67,8 +76,12 @@ def creer(aujourdhui=None):
     db.executemany("INSERT INTO budgets VALUES(?,?)", [("Courses", 28000), ("Restaurants", 9000), ("Jeux et loisirs", 4000)])
     db.executemany("INSERT INTO objectifs(nom,cible,deja,echeance) VALUES(?,?,?,?)", [
         ("Voyage au Japon", 250000, 90000, (auj + timedelta(days=300)).isoformat()), ("Matelas de sécurité", 400000, 320000, (auj + timedelta(days=200)).isoformat())])
-    total = sum(r[0] for r in db.execute("SELECT solde FROM comptes"))
-    for n in range(0, 200):
-        db.execute("INSERT INTO historique VALUES(?,?)", ((auj - timedelta(days=n)).isoformat(), total - n * 1450 + (h.randint(-9000, 9000) if n else 0)))
+    final, pea = {t: sum(c["solde"] for c in analyse.lire_comptes(db, auj) if c["type"] == t) for t in ("courant", "epargne", "placement", "pret")}, 0
+    for n in range(0, 400):  # à rebours : l'épargne et le prêt avancent chaque mois, les titres bougent chaque jour
+        mois = n // 30
+        jour = {"courant": final["courant"] + (n % 30) * 2600 if n else final["courant"], "epargne": final["epargne"] - 24000 * mois,
+                "placement": final["placement"] - 9000 * mois - pea, "pret": final["pret"] - 14250 * mois}
+        pea += h.randint(-7000, 8200)
+        base.noter_patrimoine(db, (auj - timedelta(days=n)).isoformat(), {"total": sum(jour.values()), **jour})
     db.commit()
     return db

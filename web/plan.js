@@ -25,7 +25,7 @@ const lirePlan = () => { const p = E.plan; if (!p) return null; const l = p.etap
 function precisions(p, utile) {
   const manque = p.taux.some(t => t.saisi === null && t.connu === null);
   const valider = agir(async ev => { const f = ev.target.elements, taux = {}; for (const t of p.taux) { const b = f['t_' + t.id].value.trim(), v = b === '' ? null : nombre(b); if (v !== null && !(v >= 0 && v <= 15)) throw new Error(`Le taux de ${t.nom} doit être entre 0 et 15 %.`); taux[t.id] = v === t.connu ? null : v; }
-    const g = f.garde.value.trim(); await envoyer('plan', {taux, garde: g === '' ? null : Math.round(nombre(g) * 100)}); await charger(); dire('Ton plan est recalculé.'); });
+    const g = f.garde.value.trim(); await envoyer('plan', {taux, garde: g === '' ? null : centimes(g)}); await charger(); dire('Ton plan est recalculé.'); });
   return el('details.carte.calcul', {open: manque || utile || p.perime}, el('summary', {}, 'Préciser mes chiffres'), p.perime ? el('p.moins', {}, 'Les taux des livrets ont pu changer depuis le 1er février 2027. Vérifie-les ici.') : null,
     el('form.precis', {onsubmit: valider}, el('label', {}, 'Je garde sur mon compte courant (€)', el('input', {name: 'garde', inputMode: 'decimal', autocomplete: 'off', type: masque ? 'password' : 'text', value: p.garde === null ? '' : String(p.garde / 100).replace('.', ','), placeholder: masque ? '' : `${nf(Math.round(p.garde_auto / 100))} (1,5 mois de dépenses)`})),
       p.taux.map(t => el('label', {}, `${t.nom}${t.maison ? ' · ' + t.maison : ''}, taux (%)`, el('input', {name: 't_' + t.id, inputMode: 'decimal', autocomplete: 'off', value: String(t.saisi ?? t.connu ?? '').replace('.', ','), placeholder: 'inconnu, à compléter'}))), el('button.go', {}, 'Recalculer')));
@@ -81,14 +81,18 @@ function avenirs(depart, mensuel, annees, part) {
   return {res, verse, sous: sous / N};
 }
 let anneesP = '10', partP = null;
-function projection(p, effort) {
+// Les paliers ronds qui donnent un cap : le prochain au-dessus de ce que tu as.
+const PALIERS = [1e3, 2.5e3, 5e3, 1e4, 2.5e4, 5e4, 1e5, 1.5e5, 2e5, 3e5, 5e5, 7.5e5, 1e6, 2e6, 5e6].map(x => x * 100);
+function projection(p, effort, regler) {
   const zone = el('div'), depart = p.epargne + p.placement, PARTS = [['0', 'Livrets'], ['0.3', 'Prudent'], ['0.6', 'Équilibré'], ['0.9', 'Dynamique']];
   if (partP === null) { const reel = depart ? p.placement / depart : 0; partP = PARTS.map(x => x[0]).sort((a, b) => Math.abs(a - reel) - Math.abs(b - reel))[0]; }
-  const voir = () => { const n = +anneesP, {res, verse, sous} = avenirs(depart, effort(), n, +partP), [, bas, milieu, haut] = res.at(-1), t = a => dans(12 * a), sur = +partP > 0;
+  const reperes = n => { const m = effort(), long = avenirs(depart, m, 40, +partP).res, but = PALIERS.find(x => x > depart * 1.15), an = but && long.find(r => r[2] >= but)?.[0], plus = avenirs(depart, m + 5000, n, +partP).res.at(-1)[2] - long[n][2];
+    return [an && chiffre('vers ' + anMois(dans(12 * an)).split(' ').at(-1), `tu passerais ${euros(but, 0)}, dans le scénario du milieu`), chiffre('+' + euros(plus, 0), `au bout de ${n} ans si tu ajoutes 50 € par mois`)]; };
+  const curseurE = regler && el('b'), voir = () => { curseurE?.replaceChildren(euros(effort(), 0)); const n = +anneesP, {res, verse, sous} = avenirs(depart, effort(), n, +partP), [, bas, milieu, haut] = res.at(-1), t = a => dans(12 * a), sur = +partP > 0;
     zone.replaceChildren(el('p.phrase', {}, `Dans ${n} ans, tu aurais `, el('b', {}, sur ? `entre ${euros(bas, 0)} et ${euros(haut, 0)}` : `environ ${euros(milieu, 0)}`), sur ? ' dans 8 cas sur 10, impôts déduits.' : ', sans surprise.'),
-      el('p.doux', {}, `Tu aurais mis ${euros(verse, 0)}, avec ce que tu as déjà.${sur ? ` Risque d’avoir moins que ça à la fin : ${pct(sous, 0, false)}.` : ' Un livret protège à peu près de l’inflation, sans plus.'}`),
+      el('p.doux', {}, `Tu aurais mis ${euros(verse, 0)}, avec ce que tu as déjà.${sur ? ` Risque d’avoir moins que ça à la fin : ${pct(sous, 0, false)}.` : ' Un livret protège à peu près de l’inflation, sans plus.'}`), masque ? '' : el('.chiffres.reperes', {}, reperes(n)),
       courbes({nom: 'Projection de ton épargne', hauteur: 280, zero: true, format: x => euros(x, 0), date: anMois, bande: sur ? res.map(([a, b, , h]) => [t(a), b, h]) : null, series: [{nom: 'Au milieu', couleur: 'var(--s1)', pts: res.map(r => [t(r[0]), r[2]])}, {nom: 'Ce que tu as mis', couleur: 'var(--s2)', tirets: true, pts: res.map(r => [t(r[0]), depart + 12 * effort() * r[0]])}]})); };
-  const bloc = carte(null, el('.entete', {}, el('h2', {}, 'Et si tu continues comme ça ?'), el('.outils', {style: 'margin:0'}, segments([['5', '5 ans'], ['10', '10 ans'], ['20', '20 ans'], ['30', '30 ans']], anneesP, k => { anneesP = k; voir(); }, 'Durée'), segments(PARTS, partP, k => { partP = k; voir(); }, 'Répartition'))), zone,
+  const bloc = carte(null, el('.entete', {}, el('h2', {}, 'Où tu vas'), el('.outils', {style: 'margin:0'}, segments([['5', '5 ans'], ['10', '10 ans'], ['20', '20 ans'], ['30', '30 ans']], anneesP, k => { anneesP = k; voir(); }, 'Durée'), segments(PARTS, partP, k => { partP = k; voir(); }, 'Répartition'))), regler ? el('label.effort', {}, el('span', {}, 'Si je mets de côté ', curseurE, ' par mois'), el('input', {type: 'range', min: 0, max: Math.max(30000, Math.ceil(Math.max(p.marge * 2, effort() * 1.5) / 5000) * 5000), step: 1000, value: effort(), ariaLabel: 'Montant mis de côté chaque mois', oninput: ev => { regler(+ev.target.value); voir(); }})) : null, zone,
     el('details.calcul', {}, el('summary', {}, 'Comment c’est calculé'), el('p.doux', {}, `L’app imagine 1 500 avenirs et garde les 8 du milieu sur 10. Tout est en euros d’aujourd’hui. Hypothèses : les actions rapportent ${nf(HYP.croissance * 100)} % par an de plus que l’inflation, avec des secousses de ${nf(HYP.secousses * 100)} % par an et ${nf(HYP.frais * 100)} % de frais ; les livrets suivent l’inflation. Part en actions : 30 % en prudent, 60 % en équilibré, 90 % en dynamique. L’impôt sur les gains est déduit au tarif d’un PEA (${nf(PS * 100)} % après 5 ans). L’avenir réel peut sortir de la zone.`)));
   return {bloc, voir};
 }
@@ -134,7 +138,7 @@ function bilanMois() {
 function troisMois() {
   const p = E.previsions; if (!p) return null;
   const zone = el('div'), fin = p.pts.at(-1)[0], montant = el('input', {name: 'imprevu', inputMode: 'decimal', autocomplete: 'off', placeholder: 'ex. 400'}), quand = el('input', {name: 'quand', type: 'date', min: E.aujourdhui, max: fin, value: p.pts[30][0]}), sens = el('select', {name: 'sens'}, el('option', {value: '-1'}, 'Une dépense'), el('option', {value: '1'}, 'Une rentrée'));
-  const voir = () => { const x = (Math.round(nombre(montant.value || '0') * 100) || 0) * +sens.value, apres = v => quand.value && v[0] >= quand.value ? x : 0, pts = p.pts.map(v => [v[0], ...v.slice(1).map(y => y + apres(v))]);
+  const voir = () => { const x = (centimes(montant.value) || 0) * +sens.value, apres = v => quand.value && v[0] >= quand.value ? x : 0, pts = p.pts.map(v => [v[0], ...v.slice(1).map(y => y + apres(v))]);
     const bas = pts.reduce((a, v) => v[1] < a[1] ? v : a), rouge = pts.find(v => v[1] < 0), risque = !rouge && pts.find(v => v[2] < 0), etat = rouge ? ['mauvais', '!', 'Découvert à prévoir'] : risque ? ['moyen', '~', 'Ça peut être juste'] : ['bon', '✓', 'Ça passe'];
     zone.replaceChildren(el('.entete', {}, el('h2.sur', {}, 'Tes 3 prochains mois'), el('span', {className: 'verdict ' + etat[0]}, el('i', {'aria-hidden': 'true'}, etat[1]), etat[2])),
       el('p.phrase', {}, rouge ? ['Tu passerais sous zéro vers le ', el('b.moins', {}, jour(rouge[0])), '.'] : ['Au plus bas, il te resterait environ ', el('b', {}, euros(bas[1], 0)), bas[0] === E.aujourdhui ? ', comme aujourd’hui.' : ` vers le ${jour(bas[0])}.`]),
@@ -178,7 +182,7 @@ function radiographie(p) {
   return carte('Radiographie', duel([['Fonds et ETF (beaucoup d’entreprises)', pf, pct(pf, 0, false), 'var(--s1)'], ['Actions en direct (une entreprise)', 1 - pf, pct(1 - pf, 0, false), 'var(--s2)']]),
     el('ul.radio', {}, ligne(pa <= .15, 'Une seule entreprise', actions.length ? `${actions[0].nom} pèse ${pct(pa, 0, false)}. Au-delà de 15 %, une mauvaise nouvelle se sent sur tout.` : 'Aucune action en direct.'),
       ligne(pf >= .5 || l.length >= 15, 'Répartition', pf >= .5 ? 'Plus de la moitié est répartie par des fonds.' : `${l.length} titre(s), surtout en direct : c’est peu pour lisser les accidents.`),
-      ligne(null, 'Si la Bourse perdait 35 %', `Tu perdrais environ ${euros(p.total * 35, 0)}. C’est déjà arrivé en 2020 et en 2008.`), dev.length > 1 && ligne(null, 'Monnaies', `${dev.join(', ')} : le change compte aussi dans le résultat.`)),
+      ligne(null, 'Si la Bourse perdait 35 %', `Tu perdrais environ ${euros(p.total * .35, 0)}. C’est déjà arrivé en 2020 et en 2008.`), dev.length > 1 && ligne(null, 'Monnaies', `${dev.join(', ')} : le change compte aussi dans le résultat.`)),
     el('p.doux', {style: 'margin:0'}, 'Un ETF compte comme réparti, mais certains ne suivent qu’un secteur : vérifie sa fiche.'));
 }
 
@@ -199,7 +203,7 @@ function partager() {
   const voir = () => { const total = d.depenses.reduce((a, x) => a + x.montant, 0), r = d.gens.length > 1 ? equilibrer(d.gens, d.depenses) : [];
     zone.replaceChildren(...[el('h3', {style: 'margin-top:0'}, 'Avec qui ?'), el('.puces-f', {}, d.gens.map(g => { const lie = d.depenses.some(x => x.qui === g); return el('button.puce-f', {type: 'button', disabled: g === 'Moi', title: g === 'Moi' ? '' : `Retirer ${g}`, onclick: () => { if (lie) return dire(`${g} a payé quelque chose : retire d’abord ses dépenses.`); d.gens = d.gens.filter(x => x !== g); ecrire(); }}, g, g !== 'Moi' && ' ✕'); })),
       el('form.essai', {style: 'align-items:end', onsubmit: ev => { ev.preventDefault(); const n = ev.target.elements.prenom.value.trim(); if (!n || d.gens.includes(n)) return; d.gens.push(n); ecrire(); zone.querySelector('[name=prenom]').focus(); }}, el('label', {}, 'Prénom', champs('prenom', {maxLength: 30})), el('button.sec', {}, 'Ajouter cette personne')),
-      d.gens.length > 1 && el('h3', {}, 'Qui a payé quoi ?'), d.gens.length > 1 && el('form.essai', {style: 'align-items:end', onsubmit: agir(async ev => { const c = ev.target.elements, m = Math.round(nombre(c.montant.value) * 100); if (!(m > 0)) throw new Error('Indique un montant supérieur à zéro.'); d.depenses.push({qui: c.qui.value, quoi: c.quoi.value.trim(), montant: m}); ecrire(); zone.querySelector('[name=quoi]').focus(); })},
+      d.gens.length > 1 && el('h3', {}, 'Qui a payé quoi ?'), d.gens.length > 1 && el('form.essai', {style: 'align-items:end', onsubmit: agir(async ev => { const c = ev.target.elements, m = centimes(c.montant.value); if (!(m > 0)) throw new Error('Indique un montant supérieur à zéro.'); d.depenses.push({qui: c.qui.value, quoi: c.quoi.value.trim(), montant: m}); ecrire(); zone.querySelector('[name=quoi]').focus(); })},
         el('label', {}, 'Qui', el('select', {name: 'qui'}, d.gens.map(g => el('option', {}, g)))), el('label', {}, 'Quoi', champs('quoi', {maxLength: 60, placeholder: 'ex. courses'})), el('label', {}, 'Montant (€)', champs('montant', {inputMode: 'decimal'})), el('button.go', {}, 'Ajouter')),
       d.depenses.length > 0 && el('h3', {}, 'Pour être quittes'), d.depenses.length > 0 && el('.reglement', {role: 'status'}, r.length ? r.map(([a, b, m]) => el('p', {}, a === 'Moi' ? 'Tu dois ' : b === 'Moi' ? `${a} te doit ` : `${a} doit `, el('b', {}, euros(m)), b === 'Moi' ? '.' : ` à ${b}.`)) : el('p', {}, 'Vous êtes quittes.')),
       d.depenses.length > 0 && el('p.doux', {}, `${euros(total)} en tout, soit ${euros(total / d.gens.length)} chacun.`),

@@ -17,7 +17,9 @@ import xml.etree.ElementTree as ET
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 
+import argent
 import base
 from banque import Erreur
 
@@ -127,12 +129,17 @@ def graphe(symbole, periode="10y", pas="1d", duree=900):
         r = r["chart"]["result"][0]
         m, q = r["meta"], r["indicators"]["quote"][0]
         ajuste = (r["indicators"].get("adjclose") or [{}])[0].get("adjclose") or q["close"]
-        div = 100 if m.get("currency") == "GBp" else 1
-        pts = [[t, round(c / div, 5), round((a or c) / div, 5)] for t, c, a in zip(r["timestamp"], q["close"], ajuste) if c]
+        # Londres cote en pence, Johannesburg en cents, Tel-Aviv en agorot : ramenés à l'unité, sinon la valeur serait cent fois trop grande.
+        entiere = {"GBp": "GBP", "GBX": "GBP", "ZAc": "ZAR", "ILA": "ILS"}.get(m.get("currency"))
+        div = 100 if entiere else 1
+        # Chaque séance est datée au jour de sa place, à midi : Sydney ouvre quand il est encore la veille à Paris.
+        marge = m.get("gmtoffset", 0) + (3600 if m.get("instrumentType") == "CURRENCY" else 0)
+        midi = lambda t: (t + marge) // 86400 * 86400 + 43200
+        pts = [[midi(t), round(c / div, 5), round((a or c) / div, 5)] for t, c, a in zip(r["timestamp"], q["close"], ajuste) if c]
         return {"symbole": s, "nom": m.get("longName") or m.get("shortName") or s, "court": m.get("shortName") or s,
-                "genre": m.get("instrumentType"), "devise": "GBP" if div == 100 else m.get("currency"), "place": m.get("fullExchangeName", ""),
+                "genre": m.get("instrumentType"), "devise": entiere or m.get("currency"), "place": m.get("fullExchangeName", ""),
                 "prix": m["regularMarketPrice"] / div, "heure": m.get("regularMarketTime"), "jour": m.get("regularMarketChangePercent"),
-                "decalage": m.get("gmtoffset", 0), "pts": pts,
+                "pts": pts,
                 "dividendes": sorted([d["date"], d["amount"] / div] for d in (r.get("events") or {}).get("dividends", {}).values())}
     return garder(f"g:{s}:{periode}:{pas}", duree, f)
 
@@ -495,24 +502,26 @@ def presse(nom, genre="EQUITY", jour=None):
 # ---------- Portefeuille ----------
 
 def portefeuille(positions):
-    """Valorise [{id, symbole, nom, quantite, pru}] en euros. pru : prix d'achat moyen en euros."""
+    """Valorise [{id, symbole, nom, quantite, pru}]. pru : prix d'achat moyen en euros. Tous les montants renvoyés sont en centimes :
+    chaque ligne est arrondie une fois, et le total est exactement la somme des lignes affichées."""
+    en_centimes = lambda *facteurs: argent.entier(math.prod((Decimal(str(f)) for f in facteurs), start=Decimal(100)))
     valeurs = {c["symbole"]: c for c in cotes([p["symbole"] for p in positions])}
-    lignes, total, cout, jour, erreurs = [], 0.0, 0.0, 0.0, 0
+    lignes, total, cout, jour, erreurs = [], 0, 0, 0, 0
     for p in positions:
         c = valeurs.get(p["symbole"], {})
         l = dict(p)
         try:
             if "prix" not in c:
                 raise Erreur(c.get("erreur", "Cours indisponible."))
-            valeur = p["quantite"] * c["prix"] * en_euros(c["devise"])
+            valeur, achat = en_centimes(p["quantite"], c["prix"], en_euros(c["devise"])), en_centimes(p["quantite"], p["pru"])
+            seance = valeur - argent.entier(valeur / (1 + Decimal(str(max(-99, c["jour"]))) / 100))
             l |= {"prix": c["prix"], "devise": c["devise"], "jour": c["jour"], "mini": c["mini"], "genre": c["genre"], "valeur": valeur,
-                  "gain": valeur - p["quantite"] * p["pru"]}
-            total, cout = total + valeur, cout + p["quantite"] * p["pru"]
-            jour += valeur - valeur / (1 + c["jour"] / 100)
+                  "cout": achat, "gain": valeur - achat}
+            total, cout, jour = total + valeur, cout + achat, jour + seance
         except Erreur as e:
             l["erreur"], erreurs = str(e), erreurs + 1
         lignes.append(l)
-    div, jours = 0.0, defaultdict(float)
+    div, jours = 0, defaultdict(float)
     connus = [l for l in lignes if "valeur" in l]
     try:  # valeur passée des titres détenus aujourd'hui, et dividendes des 12 derniers mois
         with ThreadPoolExecutor(4) as ex:
@@ -520,7 +529,7 @@ def portefeuille(positions):
         dates = sorted({p[0] // 86400 for g in series for p in g["pts"]})
         for l, g in zip(connus, series):
             taux = l["quantite"] * en_euros(g["devise"])
-            l["dividendes"] = taux * sum(d[1] for d in g["dividendes"])
+            l["dividendes"] = round(100 * taux * sum(d[1] for d in g["dividendes"]))
             div += l["dividendes"]
             cours, c = {p[0] // 86400: p[1] for p in g["pts"]}, g["pts"][0][1]
             for j in dates:
@@ -528,5 +537,5 @@ def portefeuille(positions):
                 jours[j] += c * taux
     except Erreur:
         jours = {}
-    return {"dividendes": div, "courbe": [[j * 86400, round(v, 2)] for j, v in sorted(jours.items())],
+    return {"dividendes": div, "courbe": [[j * 86400, round(v * 100)] for j, v in sorted(jours.items())],
             "lignes": sorted(lignes, key=lambda l: -l.get("valeur", 0)), "total": total, "cout": cout, "jour": jour, "incomplet": erreurs}

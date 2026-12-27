@@ -2,8 +2,9 @@
 const contenu = $('#contenu');
 let banques = null, autoFait = false, derniereLecture = 0;
 const options = choisi => Object.entries(TYPES).map(([k, v]) => el('option', {value: k, selected: k === choisi}, v));
+const devises = choisi => el('select', {name: 'devise'}, ['EUR', 'USD', 'GBP', 'CHF', 'CAD', 'JPY', 'AUD', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK', 'HUF', 'RON', 'TRY', 'CNY', 'HKD', 'SGD', 'NZD', 'KRW', 'INR', 'BRL', 'MXN', 'ZAR', 'ILS', 'THB'].map(d => el('option', {selected: d === choisi}, d)));
 const bilan = r => { const n = r.bilan.reduce((a, l) => a + (l.ajoutees || 0), 0), rates = r.bilan.filter(l => l.erreur);
-  dire([rates.length < r.bilan.length || !rates.length ? n ? `${n} nouvelle${n > 1 ? 's' : ''} opération${n > 1 ? 's' : ''}.` : 'Comptes à jour.' : '', ...rates.map(l => l.compte + ' : ' + l.erreur)].filter(Boolean).join('\n')); };
+  dire([rates.length < r.bilan.length || !rates.length ? n ? `${n} nouvelle${n > 1 ? 's' : ''} opération${n > 1 ? 's' : ''}.` : 'Comptes à jour.' : '', ...r.bilan.filter(l => l.ecartees).map(l => `${l.compte} : ${l.ecartees} opération(s) dans une autre devise que le compte, non comptée(s).`), ...rates.map(l => l.compte + ' : ' + l.erreur)].filter(Boolean).join('\n')); };
 
 const RUBRIQUES = [['', 'Mes comptes'], ['connexions', 'Banques et import'], ['appareils', 'Appareils et partage'], ['sauvegarde', 'Sauvegarde']];
 const GENRES = [['courant', 'Comptes courants'], ['epargne', 'Épargne'], ['placement', 'Placements'], ['bien', 'Biens'], ['pret', 'Prêts']];
@@ -12,11 +13,11 @@ const ecusson = c => el('i.ecusson', {'aria-hidden': 'true', 'data-banque': SIGL
 const sousTitre = c => [c.maison, c.fin && '··' + c.fin].filter(Boolean).join(' ');
 const parGenre = rendre => GENRES.map(([g, nom]) => { const l = E.comptes.filter(c => c.type === g); return l.length ? carte(null, el('.entete', {}, el('h2', {}, el('i.pastille', {style: `background:var(--${{courant: 's1', epargne: 's3', placement: 's2', bien: 's4', pret: 'gris'}[g]})`}), nom), el('b.somme', {}, euros(l.reduce((a, c) => a + (c.solde || 0), 0)))), l.map(rendre)) : null; });
 const partDe = c => c.part && c.part !== 100 && c.entier !== undefined ? `ta part, ${c.part} % de ${euros(c.entier)}` : '';
-const ficheCompte = c => el('details.compte', {}, el('summary', {}, ecusson(c), el('div', {}, c.titre, el('small', {}, [sousTitre(c), partDe(c)].filter(Boolean).join(' · '))), el('span.m', {}, solde(c))),
-  el('p.doux', {}, [c.source === 'manuel' && c.solde_date && 'Saisi à la main le ' + jour(c.solde_date), c.source === 'web' && 'Lu sur le site le ' + jour(c.solde_date), c.source === 'sync' && c.maj && 'Mis à jour le ' + jour(c.maj), c.source === 'sync' && !c.uid && 'à reconnecter'].filter(Boolean).join(' · ')),
+const ficheCompte = c => el('details.compte', {}, el('summary', {}, ecusson(c), el('div', {}, c.titre, el('small', {}, [sousTitre(c), partDe(c), enDevise(c)].filter(Boolean).join(' · '))), el('span.m', {}, solde(c))),
+  el('p.doux', {}, [c.source === 'manuel' && c.solde_date && 'Saisi à la main le ' + jour(c.solde_date), c.source === 'web' && 'Lu sur le site le ' + jour(c.solde_date), c.source === 'titres' && 'Suit les cours de la page Bourse', c.devise !== 'EUR' && c.solde === null && c.origine !== null && `Taux de change ${c.devise} pas encore reçu : ce compte n’entre dans aucun total`, c.source === 'sync' && c.maj && 'Mis à jour le ' + jour(c.maj), c.source === 'sync' && !c.uid && 'à reconnecter'].filter(Boolean).join(' · ')),
   el('form.outils', {onsubmit: agir(async ev => { const f = ev.target.elements; await envoyer('compte', {id: c.id, nom: f.nom.value, type: f.type.value, solde: f.solde.value, part: f.part.value}); await charger(); })},
     el('label', {}, 'Nom', el('input', {name: 'nom', value: c.nom})), el('label', {}, 'Type', el('select', {name: 'type'}, options(c.type))),
-    el('label', {}, 'Corriger le solde', el('input', {name: 'solde', inputMode: 'decimal', placeholder: 'ex. 1250,40'})),
+    c.source === 'titres' ? el('input', {type: 'hidden', name: 'solde', value: ''}) : el('label', {}, 'Corriger le solde' + (c.devise === 'EUR' ? '' : `, en ${c.devise}`), el('input', {name: 'solde', inputMode: 'decimal', placeholder: 'ex. 1250,40'})),
     champ('part', {type: 'number', min: 1, max: 100, step: 1, value: c.part || 100, style: 'width:110px'}, 'Ta part, en %'), el('button.go', {}, 'Enregistrer')),
   el('p.doux', {}, 'Compte joint : avec 50 %, seule ta moitié entre dans ton patrimoine, ton budget et ton reste à vivre. Classe les versements de l’autre personne en « Virement interne », pour qu’ils ne comptent pas comme tes revenus.'),
   ['manuel', 'web'].includes(c.source) && el('button.lien', {onclick: agir(async () => { if (!confirm(`Supprimer « ${c.titre} » de l'app ?`)) return; await envoyer('supprimer', {id: c.id}); await charger(); })}, 'Supprimer ce compte'));
@@ -27,20 +28,9 @@ PAGES.comptes = arg => {
   if (vue === 'appareils') return [tete('Comptes'), onglets, el('.etroit', {}, mesAppareils(), relais())];
   if (vue === 'sauvegarde') return [tete('Comptes'), onglets, el('.etroit', {}, sauvegardes())];
   if (!E.comptes.length) return [tete('Comptes'), onglets, carte(null, el('p.doux', {}, 'Aucun compte. Commence par « Banques et import ».'))];
-  return [tete('Comptes'), onglets, evolution(), el('.principal', {}, el('div', {}, parGenre(ficheCompte)),
+  return [tete('Comptes'), onglets, el('.principal', {}, el('div', {}, parGenre(ficheCompte)),
     el('div', {}, mode === 'demo' ? carte(null, el('p', {}, 'Passe sur « Mes données » pour connecter une vraie banque.')) : miseAJour(), prets()))];
 };
-let dureeP = 'tout';
-function evolution() {
-  const p = E.patrimoine, h = E.historique, zone = el('div'), chiffres = el('p.sous'), DUREE = {30: '1 mois', 182: '6 mois', 365: '1 an', tout: 'Tout'};
-  const ages = h.length ? (Date.now() - temps(h[0][0])) / 864e5 : 0, choix = Object.entries(DUREE).filter(([k]) => k === 'tout' || ages > +k); if (!choix.some(x => x[0] === dureeP)) dureeP = 'tout';
-  const voir = () => { const l = dureeP === 'tout' ? h : h.filter(x => temps(x[0]) >= Date.now() - dureeP * 864e5), e = l.length > 1 ? p.total - l[0][1] : null;
-    chiffres.replaceChildren(...(e === null ? ['Dettes déduites'] : [el('span', {className: 'var ' + (e < 0 ? 'moins' : 'plus')}, (e < 0 ? '−' : '+') + euros(Math.abs(e), 0)), ` depuis le ${jour(l[0][0])}`]));
-    zone.replaceChildren(l.length > 7 ? courbes({nom: 'Évolution du patrimoine net', hauteur: 210, aire: true, format: x => euros(x, 0), series: [{nom: 'Patrimoine net', couleur: 'var(--s1)', pts: l.map(x => [temps(x[0]), x[1]])}]}) : el('p.doux', {}, 'La courbe se remplit jour après jour : reviens dans une semaine.')); };
-  voir();
-  return carte(null, el('.entete', {}, el('h2.sur', {}, 'Patrimoine net'), choix.length > 1 ? segments(choix, dureeP, k => { dureeP = k; voir(); }, 'Durée') : null),
-    el('.heros', {}, el('div', {}, el('.geant', {}, euros(p.total, 0)), chiffres), el('div', {}, el('.moyen', {}, euros(p.total - (p.pret || 0), 0)), el('p.sous', {}, 'que tu possèdes')), p.pret ? el('div', {}, el('.moyen', {}, euros(-p.pret, 0)), el('p.sous', {}, 'que tu dois')) : null), zone);
-}
 // Un réglage replié : son titre et à quoi il sert, le formulaire au clic.
 const replier = (titre, role, bloc) => { bloc.querySelector('h2')?.remove(); return el('details.replie', {}, el('summary', {}, el('span', {}, titre, el('small', {}, role))), bloc); };
 const comptesDistants = () => [tete('Comptes', mode === 'reel' && !E.invite && el('button.go', {onclick: agir(async () => { const r = await envoyer('sync'); await charger(); bilan(r); }, 'Synchronisation…')}, 'Synchroniser')),
@@ -123,9 +113,9 @@ const relais = () => el('section', {}, el('h2', {}, 'App hébergée'), E.relais 
     champ('adresse', {required: true, placeholder: 'https://budget.….ts.net'}, 'Adresse'), champ('code', {required: true, inputMode: 'numeric', placeholder: '1234 5678'}, 'Code à 8 chiffres'), el('button.go', {}, 'Relier'))));
 const ajouter = () => el('section', {}, el('h2', {}, 'Ajouter un livret, un PEA ou un prêt'),
   el('p.doux', {}, 'L’accès gratuit des banques ne donne que les comptes courants. Saisis ici les soldes que l’app ne sait pas lire : un rappel s’affiche quand un solde a plus d’un mois.'),
-  el('form.outils', {onsubmit: agir(async ev => { const f = ev.target.elements; await envoyer('ajouter', {nom: f.nom.value, banque: f.banque.value, type: f.type.value, solde: f.solde.value}); await charger(); dire('Compte ajouté.'); })},
+  el('form.outils', {onsubmit: agir(async ev => { const f = ev.target.elements; await envoyer('ajouter', {nom: f.nom.value, banque: f.banque.value, type: f.type.value, solde: f.solde.value, devise: f.devise.value}); await charger(); dire('Compte ajouté.'); })},
     el('label', {}, 'Nom', el('input', {name: 'nom', required: true, placeholder: 'ex. Livret A'})), el('label', {}, 'Banque', el('input', {name: 'banque', placeholder: 'ex. SG'})),
-    el('label', {}, 'Type', el('select', {name: 'type'}, options('epargne'))), el('label', {}, 'Solde (ou reste à rembourser)', el('input', {name: 'solde', required: true, inputMode: 'decimal', placeholder: 'ex. 1250,40'})), el('button.go', {}, 'Ajouter')));
+    el('label', {}, 'Type', el('select', {name: 'type'}, options('epargne'))), el('label', {}, 'Solde (ou reste à rembourser)', el('input', {name: 'solde', required: true, inputMode: 'decimal', placeholder: 'ex. 1250,40'})), el('label', {}, 'Devise', devises('EUR')), el('button.go', {}, 'Ajouter')));
 function importer() {
   const qui = el('select', {name: 'compte', onchange: () => { nom.hidden = !!qui.value; }}, el('option', {value: ''}, 'Nouveau compte'), E.comptes.map(c => el('option', {value: c.id}, `${c.banque} ${c.nom}`.trim())));
   const nom = el('label', {}, 'Nom du compte', el('input', {name: 'nom', placeholder: 'ex. Compte SG'}));
@@ -182,8 +172,9 @@ addEventListener('keydown', ev => { if ((ev.ctrlKey || ev.metaKey) && ev.key.toL
 
 // ---------- Navigation ----------
 const MERE = {trier: 'operations'}, POUR_INVITE = ['accueil', 'operations', 'budget', 'flux', 'comptes'];
+const urlEtat = m => `/api/etat?mode=${mode}&mois=${m}`;
 async function charger(discret) {
-  const e = await lireNeuf(`/api/etat?mode=${mode}&mois=${mois}`); E = e; if (E.invite) mode = 'reel'; mois = E.mois; derniereLecture = Date.now();
+  const e = await lireNeuf(urlEtat(mois)); memoire.set(urlEtat(e.mois), {t: Date.now(), d: e}); E = e; if (E.invite) mode = 'reel'; mois = E.mois; derniereLecture = Date.now();
   if (!discret) dessiner(); // sinon la page en cours garde son état
 }
 let relache;
@@ -193,12 +184,13 @@ function dessiner() {
   document.querySelectorAll('#onglets a').forEach(a => { a.hidden = !!E.invite && !POUR_INVITE.includes(a.hash.slice(1)); });
   document.querySelectorAll('#onglets a').forEach(a => a.hash === '#' + onglet ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === mode));
-  const m = $('#masquer'); m.setAttribute('aria-pressed', masque); m.lastElementChild.textContent = masque ? 'Afficher les montants' : 'Masquer les montants'; m.setAttribute('aria-label', m.lastElementChild.textContent);
+  const m = $('#masquer'); m.setAttribute('aria-pressed', masque); m.querySelector('span').textContent = masque ? 'Afficher les montants' : 'Masquer les montants'; m.setAttribute('aria-label', m.querySelector('span').textContent);
   cacherBulle();
   const blocs = [E.relais && mode === 'reel' && el('p.doux', {}, 'Copie locale de ton PC. ', el('a', {href: E.relais}, 'Ouvrir l’app hébergée, toujours à jour')), mode === 'demo' && !['actus', 'outils'].includes(page) && el('p.doux', {}, 'Comptes fictifs, cours réels. ', el('button.lien', {onclick: () => basculer('reel')}, 'Voir mes données')), ...PAGES[page](arg.join('/'))].flat(2).filter(Boolean);
   contenu.style.minHeight = contenu.offsetHeight + 'px'; // la page ne remonte pas pendant qu'on la remplace
   contenu.replaceChildren(...blocs); if (scrollY !== haut) scrollTo(0, haut);
   clearTimeout(relache); relache = setTimeout(() => { contenu.style.minHeight = ''; }, 700);
+  document.querySelector('#onglets a[aria-current]')?.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
   document.title = (page === 'accueil' ? '' : (contenu.querySelector('h1')?.textContent || '') + ' · ') + 'Mon Budget';
 }
 // Chaque page retient sa position : « Précédent » ramène exactement où on était.
@@ -206,7 +198,9 @@ history.scrollRestoration = 'manual';
 let poseY; const calme = matchMedia('(prefers-reduced-motion:reduce)');
 addEventListener('scroll', () => { clearTimeout(poseY); poseY = setTimeout(() => { history.replaceState({y: scrollY}, ''); }, 200); }, {passive: true});
 addEventListener('hashchange', () => { clearTimeout(poseY); if (!E) return; const y = history.state?.y || 0; dire(''); contenu.style.minHeight = ''; dessiner(); if (!y) contenu.style.minHeight = ''; scrollTo(0, y); if (!calme.matches) contenu.animate({opacity: [.35, 1]}, {duration: 110, easing: 'ease-out'}); });
+// Cacher les montants : un geste, sur toutes les pages, gardé d'une ouverture à l'autre.
 $('#masquer').onclick = () => { masque = !masque; localStorage.masque = masque ? '1' : ''; if (E) dessiner(); };
+addEventListener('keydown', ev => { if (ev.key.toLowerCase() === 'm' && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !palette.open && !ev.target.closest?.('input,select,textarea')) $('#masquer').click(); });
 $('#modes').onclick = ev => basculer(ev.target.dataset.mode);
 async function basculer(m) { if (!m || m === mode) return; mode = localStorage.mode = m; mois = ''; suggestions = {}; passes.clear(); dire(''); try { await charger(); await synchroAuto(); } catch (e) { dire(panne(e)); } }
 // Synchro à l'ouverture si la dernière date de plus de 6 h (les banques limitent à environ 4 par jour).
@@ -220,7 +214,8 @@ async function synchroAuto() {
 }
 // Prépare les pages lourdes pendant que rien ne se passe, une à la fois.
 async function preparer() {
-  for (const u of [`/api/flux?mode=${mode}&periode=${periode}&mois=${E.mois}`, ...(E.invite ? [] : ['/api/marches', '/api/actus', '/api/titres?mode=' + mode])]) {
+  const i = E.tous_mois.indexOf(E.mois), voisins = [E.tous_mois[i + 1], E.tous_mois[i - 1]].filter(Boolean).map(urlEtat);
+  for (const u of [...voisins, `/api/flux?mode=${mode}&periode=${periode}&mois=${E.mois}`, ...(E.invite ? [] : ['/api/marches', '/api/actus', '/api/titres?mode=' + mode])]) {
     await new Promise(r => (window.requestIdleCallback || setTimeout)(r)); try { await lire(u); } catch (e) { return; }
   }
 }
