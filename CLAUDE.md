@@ -7,11 +7,12 @@ Finances personnelles en local : Python (bibliothèque standard) et SQLite, inte
 - Garder zéro dépendance.
 - Le README liste ce qui sort du PC : le tenir exact, et ne rien ajouter à cette liste sans accord.
 - L'app ne connaît jamais les mots de passe bancaires.
-- Taux des livrets dans `plan.py` à revoir le 1er février 2027 (`REVISION`), prélèvements dans `web/outils.js`.
+- Taux des livrets dans `plan.py` à revoir le 1er février 2027 (`REVISION`), prélèvements dans `web/js/pages/outils/simulateurs.js`.
 
 - Schéma de la base : ajouter une étape à la fin de `stockage/migrations.py`, ne jamais modifier une étape publiée.
 - Écrire dans `with db.ecriture()`, lire dans `with db.lecture()`. Une requête GET n'écrit pas : passer par `fond.plus_tard`.
 - Une source (`sources/`) n'écrit jamais dans la base et lève une erreur de `sources/contrat.py`. Un solde lu passe par `sources/releve.py`, qui le contrôle.
+- Interface : lire `E` et `vue` à l'intérieur d'un `bloc`, jamais avant. Un nouveau module se déclare dans `web/index.html` et `web/sw.js` (et changer le nom du cache).
 - Ce que rend `moteur` est partagé entre les pages : ne jamais le modifier.
 
 ## Commandes

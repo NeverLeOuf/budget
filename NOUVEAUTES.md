@@ -2,6 +2,21 @@
 
 La section du haut est publiée en release à chaque fusion dans `main`, si sa version ne l'est pas encore.
 
+## 1.6.0
+
+Troisième étape vers la 2.0 : l'interface. Les pages gardent leur aspect, mais elles bougent mieux.
+
+### Nouveautés
+
+- **Transitions** : quand tu changes de mois, de période ou de filtre, les montants défilent vers leur nouvelle valeur, les jauges glissent et les courbes se déforment au lieu de sauter. Rien ne bouge si ton appareil demande moins d'animations.
+- **Mise à jour ciblée** : seule la partie de la page qui change est redessinée. Le reste garde sa place, son défilement et ce que tu es en train d'écrire.
+- **Attente plus douce** : pendant une nouvelle lecture, l'ancien contenu reste visible, estompé, au lieu de laisser un vide.
+
+### Sous le capot
+
+- Les huit gros scripts sont devenus une cinquantaine de petits modules, sans outil de construction ni dépendance.
+- Des tests ouvrent chaque page dans un vrai navigateur, à la taille d'un ordinateur puis d'un iPhone. Une erreur empêche la publication.
+
 ## 1.5.0
 
 Deuxième étape vers la 2.0 : les banques, la Bourse et la presse. Une panne chez l'une d'elles n'abîme plus tes chiffres, et l'app te le dit.

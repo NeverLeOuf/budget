@@ -38,9 +38,10 @@ from sources.marches import bce, presse
 
 PORT = int(os.environ.get("BUDGET_PORT", 8765))
 WEB = Path(__file__).resolve().parent / "web"
-FICHIERS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
-            **{f"/{n}.js": (f"{n}.js", "text/javascript") for n in ("socle", "graphes", "argent", "bourse", "outils", "plan", "patrimoine", "app", "sw")}, "/icone.svg": ("icone.svg", "image/svg+xml"),
-            "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"), "/icone-180.png": ("icone-180.png", "image/png"), "/icone-512.png": ("icone-512.png", "image/png")}
+FICHIERS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"), "/sw.js": ("sw.js", "text/javascript"), "/icone.svg": ("icone.svg", "image/svg+xml"),
+            "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"), "/icone-180.png": ("icone-180.png", "image/png"), "/icone-512.png": ("icone-512.png", "image/png"),
+            # Les modules de l'interface : la liste vient du dossier, jamais de l'adresse demandée.
+            **{f"/js/{f.relative_to(WEB / 'js').as_posix()}": (f"js/{f.relative_to(WEB / 'js').as_posix()}", "text/javascript") for f in sorted((WEB / "js").rglob("*.js"))}}
 HOTES = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 VEILLE = 30 * 60  # arrêt automatique sans page ouverte
 PERMANENT = os.environ.get("BUDGET_PERMANENT") == "1"  # lancé par systemd : reste allumé et synchronise seul

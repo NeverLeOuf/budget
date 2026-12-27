@@ -14,6 +14,7 @@ from sources.banques.releve_csv import lire_csv
 from sources.contrat import Erreur, Limite
 from sources.marches import bce, presse
 from moteur import previsions
+from tests_interface import Interface
 from tests_moteur import Connexions, Incremental, Migrations
 from tests_sources import Banques, Marches, Sante
 
@@ -381,7 +382,7 @@ class Tests(unittest.TestCase):
             for site in ("cross-site", "same-site"):  # same-site : une autre app ouverte sur ce PC, à un autre port
                 self.assertEqual(code("/api/etat?mode=demo", Sec_Fetch_Site=site)[0], 403)
             self.assertEqual(code("/api/budget", {"mode": "reel"}, X_Budget="1", Content_Length="-1")[0], 403)
-            for f in ("socle", "graphes", "argent", "bourse", "outils", "app"): self.assertEqual(code(f"/{f}.js")[0], 200)
+            for f in ("app", "noyau/rendu", "composants/courbes", "pages/outils/simulateurs"): self.assertEqual(code(f"/js/{f}.js")[0], 200)
             for a, corps, attendu in (("budget", {"categorie": "Courses", "montant": "250,50"}, 200), ("budget", {"categorie": "Rien", "montant": "2"}, 400),
                     ("objectif", {"nom": "Permis", "cible": "1500", "deja": "", "echeance": "2099-01-01"}, 200), ("objectif", {"nom": "X", "cible": "1500", "echeance": "2001-01-01"}, 400),
                     ("suivre", {"symbole": "mc.pa", "nom": "LVMH", "bas": "350,5"}, 200), ("suivre", {"symbole": "../x", "nom": "X"}, 400),
