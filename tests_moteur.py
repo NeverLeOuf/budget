@@ -1,5 +1,5 @@
 """La base et le calcul incrémental : rien de perdu, rien de faux, rien d'écrit par une simple lecture. Lancé par tests.py."""
-import http.client, json, random, sqlite3, tempfile, threading, unittest
+import http.client, json, random, sqlite3, sys, tempfile, threading, unittest
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -137,6 +137,8 @@ class Connexions(unittest.TestCase):
     def test_ensemble(self):
         """Des lectures et des écritures en même temps : chaque lecture voit les deux moitiés d'un virement, jamais une seule."""
         db, erreurs, fini = nouvelle(), [], threading.Event()
+        with db.ecriture():  # beaucoup de lignes : chaque écriture rappelle Python autant de fois
+            db.executemany("INSERT INTO operations(compte,date,libelle,montant) VALUES('a',?,'CARTE LIDL',0)", [(jour(1),)] * 200)
         def lire():
             while not fini.is_set():
                 try:
@@ -145,13 +147,23 @@ class Connexions(unittest.TestCase):
                 except Exception as e:
                     erreurs.append(repr(e))
         fils = [threading.Thread(target=lire) for _ in range(4)]
-        for f in fils: f.start()
-        for n in range(150):
-            with db.ecriture():
-                db.execute("UPDATE operations SET montant=montant-? WHERE id=1", (n,))
-                db.execute("UPDATE operations SET montant=montant+? WHERE id=2", (n,))
-        fini.set()
-        for f in fils: f.join()
+        def ecrire():
+            for n in range(400):
+                with db.ecriture():
+                    db.execute("UPDATE operations SET montant=montant-? WHERE id>3 AND id%2", (n,))
+                    db.execute("UPDATE operations SET montant=montant+? WHERE id>3 AND NOT id%2", (n,))
+        fils.append(threading.Thread(target=ecrire))
+        for f in fils: f.daemon = True
+        rythme = sys.getswitchinterval()
+        sys.setswitchinterval(1e-5)  # change de fil sans cesse : un interblocage se montre en une seconde au lieu d'un jour sur mille
+        try:
+            for f in fils: f.start()
+            fils[-1].join(30)
+            fini.set()
+            for f in fils: f.join(10)
+        finally:
+            sys.setswitchinterval(rythme)
+        self.assertFalse(any(f.is_alive() for f in fils), "les fils s'attendent")
         self.assertEqual(erreurs, [])
 
     def test_get_n_ecrit_rien(self):
