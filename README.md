@@ -15,10 +15,9 @@ Lancer : « Mon Budget » dans le menu, ou `./lancer`. Tests : `python3 tests.py
 | `base.py` | Emplacement des données, réglages, ajout d'opérations sans doublon |
 | `fond.py` | Fil de fond : patrimoine du jour et petites écritures. Afficher une page n'écrit jamais |
 | `argent.py` | Montants en centimes exacts : lecture, arrondi, parts, conversion |
-| `devises.py` | Taux de change de la Banque centrale européenne, au jour de chaque opération |
-| `banque.py` | Comptes courants par Enable Banking, import CSV |
-| `fenetre.py` | Épargne, PEA et prêts lus dans une fenêtre où tu te connectes |
-| `bourse.py` | Cours et comptes d'entreprises (Yahoo Finance, accès non officiel), presse (RSS), analyses |
+| `sources/` | Tout ce qui vient d'Internet, un adaptateur par source : `banques/` (Enable Banking, BoursoBank, Fortuneo, SG, fichier CSV), `marches/` (Yahoo Finance, presse, taux de la BCE). Contrôle chaque lecture avant de l'enregistrer et suit l'état de chaque source |
+| `devises.py` | Conversion en euros, au taux du jour de chaque opération |
+| `bourse.py` | Analyses des titres et valeur du portefeuille |
 | `claude_avis.py` | Synthèse d'un titre par Claude Code, sur demande |
 | `appareils.py` | Accès depuis l'iPhone et le Mac : Tailscale et codes d'association |
 | `partage.py` | Ce que voit une personne invitée : les comptes choisis, en lecture seule |

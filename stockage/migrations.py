@@ -53,7 +53,13 @@ def etape_1(db):
             db.execute(f"ALTER TABLE {table} ADD COLUMN {colonne} {genre}")
 
 
-ETAPES = [etape_1]
+def etape_2(db):
+    """1.5.0 : l'état de chaque source, et l'agrégateur qui a ouvert chaque accès."""
+    db.execute("CREATE TABLE connecteurs(cle TEXT PRIMARY KEY, nom TEXT NOT NULL, succes TEXT, depuis TEXT, genre TEXT, message TEXT, echecs INTEGER NOT NULL DEFAULT 0)")
+    db.execute("ALTER TABLE sessions ADD COLUMN fournisseur TEXT NOT NULL DEFAULT 'enable_banking'")
+
+
+ETAPES = [etape_1, etape_2]
 
 
 def numero(db):

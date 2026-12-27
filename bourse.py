@@ -1,147 +1,19 @@
-"""Cours, fondamentaux, analyses et actualités. Seuls des symboles et des noms de titres partent sur Internet.
-
-Cours : Yahoo Finance (accès public non officiel, peut changer). Actualités : flux RSS.
-"""
-import email.utils
-import json
+"""Analyses des titres et valeur du portefeuille, à partir des cours fournis par `sources/marches`."""
 import math
-import re
-import sqlite3
 import statistics
-import threading
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
-import xml.etree.ElementTree as ET
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import argent
-import base
-from banque import Erreur
+from sources.contrat import Erreur
+from sources.marches import cours, verifier
 
-YAHOO = "https://query2.finance.yahoo.com"
-SYMBOLE = re.compile(r"[A-Z0-9.^=\-]{1,20}")
 MARCHES = [("^FCHI", "CAC 40"), ("^STOXX50E", "Euro Stoxx 50"), ("^GSPC", "S&P 500"), ("^IXIC", "Nasdaq"),
            ("EURUSD=X", "Euro / dollar"), ("GC=F", "Or"), ("BZ=F", "Pétrole Brent"), ("BTC-EUR", "Bitcoin")]
-FLUX = [("BFM Business", "https://www.bfmtv.com/rss/economie/"), ("Le Monde Argent", "https://www.lemonde.fr/argent/rss_full.xml"),
-        ("Le Monde Économie", "https://www.lemonde.fr/economie/rss_full.xml"),
-        ("Le Figaro Économie", "https://www.lefigaro.fr/rss/figaro_economie.xml"), ("BCE", "https://www.ecb.europa.eu/rss/press.html")]
-
-
-# ---------- Téléchargement et cache ----------
-
-class Cache:
-    def __init__(self):
-        self.verrou, self.db = threading.Lock(), None
-
-    def _ouvrir(self):
-        if not self.db:
-            base.DOSSIER.mkdir(parents=True, exist_ok=True, mode=0o700)
-            f = base.DOSSIER / "marche.db"
-            f.touch(mode=0o600)
-            self.db = sqlite3.connect(str(f), check_same_thread=False)
-            self.db.execute("CREATE TABLE IF NOT EXISTS cache(cle TEXT PRIMARY KEY, t REAL, v TEXT)")
-            self.db.execute("DELETE FROM cache WHERE t<?", (time.time() - 30 * 86400,))
-        return self.db
-
-    def lire(self, cle):
-        with self.verrou:
-            r = self._ouvrir().execute("SELECT t,v FROM cache WHERE cle=?", (cle,)).fetchone()
-        return (time.time() - r[0], json.loads(r[1])) if r else (None, None)
-
-    def ecrire(self, cle, v):
-        with self.verrou:
-            self._ouvrir().execute("INSERT OR REPLACE INTO cache VALUES(?,?,?)", (cle, time.time(), json.dumps(v)))
-            self.db.commit()
-
-
-cache = Cache()
-_rythme, _prochain, _pause = threading.Lock(), {}, {}
-
-
-def telecharger(url):
-    hote = urllib.parse.urlparse(url).netloc
-    with _rythme:  # au plus 5 demandes par seconde et par site
-        if _pause.get(hote, 0) > time.time():
-            raise Erreur("Le fournisseur de données limite les demandes. Réessaie dans quelques minutes.")
-        attente = max(0, _prochain.get(hote, 0) - time.monotonic())
-        _prochain[hote] = time.monotonic() + attente + (1.0 if "google" in hote else 0.2)
-    time.sleep(attente)
-    try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "mon-budget/0.3"}), timeout=12) as r:
-            return r.read(8_000_000)
-    except urllib.error.HTTPError as e:
-        if e.code == 429:
-            _pause[hote] = time.time() + 300
-            raise Erreur("Le fournisseur de données limite les demandes. Réessaie dans quelques minutes.")
-        raise Erreur("Donnée introuvable." if e.code == 404 else f"Le fournisseur de données a refusé (code {e.code}).")
-    except (urllib.error.URLError, TimeoutError, OSError):
-        raise Erreur("Pas de réponse du fournisseur de données. Vérifie ta connexion.")
-
-
-def garder(cle, duree, obtenir):
-    """Renvoie la valeur en cache, sinon la télécharge. En cas de panne, sert l'ancienne plutôt que rien."""
-    age, v = cache.lire(cle)
-    if age is not None and age < duree:
-        return v
-    try:
-        neuf = obtenir()
-    except (Erreur, KeyError, IndexError, TypeError, ValueError, ET.ParseError) as e:
-        if v is not None:
-            return v
-        raise e if isinstance(e, Erreur) else Erreur("Donnée indisponible pour ce titre.")
-    cache.ecrire(cle, neuf)
-    return neuf
-
-
-def verifier(symbole):
-    s = (symbole or "").strip().upper()
-    if not SYMBOLE.fullmatch(s):
-        raise Erreur("Symbole invalide.")
-    return s
-
-
-def chercher(q):
-    q = q.strip()[:60]
-    if not q:
-        return []
-    genres = {"EQUITY": "Action", "ETF": "ETF", "INDEX": "Indice", "MUTUALFUND": "Fonds", "CRYPTOCURRENCY": "Crypto",
-              "CURRENCY": "Devise", "FUTURE": "Matière première"}
-
-    def f():
-        r = json.loads(telecharger(f"{YAHOO}/v1/finance/search?" + urllib.parse.urlencode(
-            {"q": q, "lang": "fr-FR", "region": "FR", "quotesCount": 10, "newsCount": 0})))
-        return [{"symbole": x["symbol"], "nom": x.get("longname") or x.get("shortname") or x["symbol"],
-                 "genre": genres[x["quoteType"]], "place": x.get("exchDisp", ""), "secteur": x.get("sectorDisp", "")}
-                for x in r.get("quotes", []) if x.get("quoteType") in genres and SYMBOLE.fullmatch(x.get("symbol", ""))]
-    return garder("q:" + q.lower(), 7 * 86400, f)
-
-
-def graphe(symbole, periode="10y", pas="1d", duree=900):
-    s = verifier(symbole)
-
-    def f():
-        r = json.loads(telecharger(f"{YAHOO}/v8/finance/chart/{urllib.parse.quote(s)}?range={periode}&interval={pas}&events=div"))
-        r = r["chart"]["result"][0]
-        m, q = r["meta"], r["indicators"]["quote"][0]
-        ajuste = (r["indicators"].get("adjclose") or [{}])[0].get("adjclose") or q["close"]
-        # Londres cote en pence, Johannesburg en cents, Tel-Aviv en agorot : ramenés à l'unité, sinon la valeur serait cent fois trop grande.
-        entiere = {"GBp": "GBP", "GBX": "GBP", "ZAc": "ZAR", "ILA": "ILS"}.get(m.get("currency"))
-        div = 100 if entiere else 1
-        # Chaque séance est datée au jour de sa place, à midi : Sydney ouvre quand il est encore la veille à Paris.
-        marge = m.get("gmtoffset", 0) + (3600 if m.get("instrumentType") == "CURRENCY" else 0)
-        midi = lambda t: (t + marge) // 86400 * 86400 + 43200
-        pts = [[midi(t), round(c / div, 5), round((a or c) / div, 5)] for t, c, a in zip(r["timestamp"], q["close"], ajuste) if c]
-        return {"symbole": s, "nom": m.get("longName") or m.get("shortName") or s, "court": m.get("shortName") or s,
-                "genre": m.get("instrumentType"), "devise": entiere or m.get("currency"), "place": m.get("fullExchangeName", ""),
-                "prix": m["regularMarketPrice"] / div, "heure": m.get("regularMarketTime"), "jour": m.get("regularMarketChangePercent"),
-                "pts": pts,
-                "dividendes": sorted([d["date"], d["amount"] / div] for d in (r.get("events") or {}).get("dividends", {}).values())}
-    return garder(f"g:{s}:{periode}:{pas}", duree, f)
+chercher, graphe, fondamentaux = cours.chercher, cours.graphe, cours.fondamentaux
 
 
 def cote(symbole):
@@ -149,7 +21,7 @@ def cote(symbole):
     veille = g["pts"][-2][1] if len(g["pts"]) > 1 else g["prix"]
     jour = g["jour"] if g["jour"] is not None else (g["prix"] / veille - 1) * 100
     return {k: g[k] for k in ("symbole", "nom", "court", "genre", "devise", "prix", "heure")} | {
-        "jour": jour, "mini": [p[1] for p in g["pts"]]}
+        "jour": jour, "mini": [p[1] for p in g["pts"]], "ancien": g.get("ancien")}
 
 
 def cotes(symboles):
@@ -162,30 +34,16 @@ def cotes(symboles):
         return list(ex.map(un, list(dict.fromkeys(symboles))[:40]))
 
 
-def en_euros(devise):
+def change(devise):
+    """(taux vers l'euro, date de réception s'il vient de la réserve faute de réponse)."""
     if devise in (None, "EUR"):
-        return 1.0
-    return graphe(f"{devise}EUR=X", "5d", "1d", 3600)["prix"]
+        return 1.0, None
+    g = graphe(f"{devise}EUR=X", "5d", "1d", 3600)
+    return g["prix"], g.get("ancien")
 
 
-TYPES = ("annualOperatingRevenue,annualOperatingIncome,annualNetIncome,annualFreeCashFlow,annualTotalDebt,annualCashAndCashEquivalents,"
-         "annualStockholdersEquity,annualOrdinarySharesNumber,quarterlyOrdinarySharesNumber,trailingNetIncome,annualCashDividendsPaid")
-
-
-def fondamentaux(symbole):
-    s = verifier(symbole)
-
-    def f():
-        r = json.loads(telecharger(f"{YAHOO}/ws/fundamentals-timeseries/v1/finance/timeseries/{urllib.parse.quote(s)}?" + urllib.parse.urlencode(
-            {"symbol": s, "type": TYPES, "period1": 1420070400, "period2": int(time.time())})))
-        res = {}
-        for x in r["timeseries"]["result"]:
-            k = x["meta"]["type"][0]
-            v = [[y["asOfDate"], y["reportedValue"]["raw"], y.get("currencyCode")] for y in x.get(k) or [] if y]
-            if v:
-                res[k] = v
-        return res
-    return garder("f:" + s, 86400, f)
+def en_euros(devise):
+    return change(devise)[0]
 
 
 # ---------- Analyse ----------
@@ -368,7 +226,7 @@ def titre(symbole):
     perf_ind = indicateurs(marche)["an"] if marche else None
     pour, contre = arguments(g, i, r, rendement, perf_ind, ref[1], b)
     return {k: g[k] for k in ("symbole", "nom", "court", "genre", "devise", "place", "prix", "heure")} | {
-        "jour": g["jour"] if g["jour"] is not None else (g["pts"][-1][1] / g["pts"][-2][1] - 1) * 100,
+        "ancien": g.get("ancien"), "jour": g["jour"] if g["jour"] is not None else (g["pts"][-1][1] / g["pts"][-2][1] - 1) * 100,
         "pts": [[p[0], p[1]] for p in g["pts"]], "indicateurs": i, "ratios": r, "rendement": rendement, "beta": b,
         "indice": {"nom": ref[1], "pts": [[p[0], p[1]] for p in marche], "perf": perf_ind} if marche else None,
         "pour": pour, "contre": contre, "journees": journees(g["pts"], marche, b)}
@@ -382,123 +240,6 @@ def mensuel(symbole):
     return {"nom": g["nom"], "devise": g["devise"], "mois": sorted(mois.items())}
 
 
-# ---------- Actualités ----------
-
-def lire_rss(octets, source=None):
-    if b"<!DOCTYPE" in octets[:2000] or b"<!ENTITY" in octets:
-        raise Erreur("Flux refusé.")
-    res = []
-    for x in ET.fromstring(octets.lstrip()).iter("item"):
-        t, lien = " ".join((x.findtext("title") or "").split()), (x.findtext("link") or "").strip()
-        if lien.startswith("http://www.bing.com/news/apiclick"):  # on garde l'adresse directe de l'article
-            lien = urllib.parse.parse_qs(urllib.parse.urlparse(lien).query).get("url", [""])[0]
-        try:
-            quand = int(email.utils.parsedate_to_datetime(x.findtext("pubDate") or "").timestamp())
-        except (ValueError, TypeError):
-            continue
-        src = source or (x.findtext("source") or next((e.text for e in x if e.tag.endswith("}Source")), "") or "")
-        if src and t.endswith(" - " + src):
-            t = t[:-len(src) - 3]
-        if t and lien.startswith("https://"):
-            res.append({"titre": t[:300], "lien": lien, "t": quand, "source": src})
-    return res
-
-
-def actus():
-    def un(f):
-        try:
-            return garder("rss:" + f[1], 900, lambda: lire_rss(telecharger(f[1]), f[0]))
-        except Erreur:
-            return []
-    with ThreadPoolExecutor(5) as ex:
-        tout = [a for l in ex.map(un, FLUX) for a in l]
-    vus, res = set(), []
-    for a in sorted(tout, key=lambda a: -a["t"]):
-        cle = re.sub(r"\W+|\d+/\d+", "", a["titre"].lower())  # même émission publiée deux fois
-        if cle not in vus:
-            vus.add(cle)
-            res.append(a)
-    return res[:80]
-
-
-# Sujets au choix de la page Actus. La recherche est la même pour tout le monde : rien sur les comptes n'est envoyé.
-SUJETS = {"livrets": '"livret A" OR LEP OR "assurance vie" OR épargnants', "bourse": '"CAC 40" OR PEA OR ETF OR "Wall Street"',
-          "credit": '"taux immobilier" OR "crédit immobilier" OR "crédit à la consommation" OR "prêt étudiant"',
-          "banques": '"frais bancaires" OR "arnaque bancaire" OR "fraude bancaire" OR "banque en ligne"', "impots": 'impôts OR "déclaration de revenus" OR fiscalité',
-          "logement": 'loyers OR locataires OR "prix immobilier" OR APL', "conso": '"pouvoir d\'achat" OR inflation OR "prix alimentaires" OR supermarchés',
-          "travail": 'salaires OR SMIC OR "assurance chômage" OR "marché du travail"', "energie": '"prix de l\'électricité" OR "prix du gaz" OR carburants',
-          "tech": '"intelligence artificielle" OR smartphone OR Nvidia', "jeux": '"jeu vidéo" OR "jeux vidéo" OR PlayStation OR Steam', "crypto": "bitcoin OR ethereum OR cryptomonnaies"}
-SERIEUX = ("lemonde.fr", "lefigaro.fr", "lesechos.fr", "moneyvox.fr", "capital.fr", "bfmtv.com", "franceinfo.fr", "quechoisir.org", "numerama.com", "ouest-france.fr")
-
-
-# La recherche lit aussi le corps des articles : on ne garde que ceux dont le titre parle bien du sujet.
-TITRES = {k: re.compile(r"\b(" + v + ")", re.I) for k, v in {
-    "livrets": r"livrets?\b|LEP\b|LDDS|épargn|assurances?[- ]vie|taux du livret", "bourse": r"bourse|CAC ?40|PEA\b|ETF|wall street|dividende|actionnaire|marchés financiers|nasdaq",
-    "credit": r"crédits?\b|prêts? (immo|étud|à taux|conso|bancaire)|taux immo|PTZ|surendett|emprunt", "banques": r"banques?\b|bancaire|arnaque|escroquerie|fraude|phishing|carte bleue|virements?\b",
-    "impots": r"impôt|fisc|taxe|déclaration de revenus|niches? fiscale|CSG|TVA", "logement": r"logement|loyer|locati|locataire|propriétaire|immobili|APL\b|DPE\b|HLM",
-    "conso": r"pouvoir d.achat|inflation|prix (de|du|des|alim)|supermarché|carrefour|leclerc|lidl|courses\b|promo|soldes\b|titres?-resto|titres?-restaurant|consommat",
-    "travail": r"salaire|smic|emploi|chômage|embauche|retraite|licenci|télétravail|france travail", "energie": r"énergie|électricité|gaz\b|carburant|essence|gazole|EDF|pétrole|nucléaire|chauffage",
-    "tech": r"IA\b|intelligence artificielle|smartphone|nvidia|apple|google|openai|anthropic|samsung|puces\b|iphone|android", "jeux": r"jeux? vidéo|playstation|PS5|xbox|nintendo|switch|steam|gamer|GTA|ubisoft",
-    "crypto": r"bitcoin|crypto|ethereum|stablecoin"}.items()}
-
-
-def sujets(choix):
-    """Articles de la semaine sur les sujets choisis, 10 au plus par sujet, complétés par les journaux d'« À la une »."""
-    def un(k):
-        url = "https://news.google.com/rss/search?" + urllib.parse.urlencode({"q": f"({SUJETS[k]}) ({' OR '.join('site:' + s for s in SERIEUX)}) when:7d", "hl": "fr", "gl": "FR", "ceid": "FR:fr"})
-        try:
-            l = garder("sujet:" + url, 7200, lambda: lire_rss(telecharger(url)))
-        except Erreur:
-            l = []
-        l = [a for a in l + une if TITRES[k].search(a["titre"]) and not a["titre"].startswith("Cours ") and a["source"] != "BCE" and a["t"] > limite]
-        return [a | {"sujet": k} for a in sorted(l, key=lambda a: -a["t"])[:10]]
-    choix = [k for k in dict.fromkeys(choix) if k in SUJETS]
-    if not choix:
-        return []
-    limite, une = time.time() - 8 * 86400, actus()
-    with ThreadPoolExecutor(6) as ex:
-        listes = list(ex.map(un, choix))
-    if not une and not any(listes):
-        raise Erreur("La presse ne répond pas. Réessaie dans un moment.")
-    res = {}
-    for a in sorted((a for l in listes for a in l), key=lambda a: -a["t"]):
-        res.setdefault(re.sub(r"\W+", "", a["titre"].lower()), a)
-    return list(res.values())
-
-
-FORMES = re.compile(r"\b(S\.?A\.?|SE|N\.?V\.?|PLC|INC\.?|CORP\.?|CORPORATION|CO\.?|LTD\.?|AG|SOCI[ÉE]T[ÉE].*|\(.*|GROUPE?|HOLDINGS?|CLASS [A-Z])(?=$|[\s,])", re.I)
-
-
-def nom_presse(nom, genre):
-    """« LVMH Moët Hennessy - Louis Vuitton, Société Européenne » -> « LVMH Moët Hennessy »."""
-    if genre in ("ETF", "MUTUALFUND"):
-        m = re.search(r"(MSCI [A-Z]+(?: MARKETS)?|S&P ?500|NASDAQ[- ]?100|STOXX(?: EUROPE)? ?\d+|CAC ?40)", nom, re.I)
-        return m.group(1) if m else nom
-    n = " ".join(FORMES.sub(" ", nom.split(" - ")[0]).replace(",", " ").split())
-    return n or nom
-
-
-def presse(nom, genre="EQUITY", jour=None):
-    """Articles récents, ou autour d'une date pour comprendre une journée agitée."""
-    q = f'"{nom_presse(nom, genre)}" bourse'
-    if jour:
-        d = date.fromisoformat(jour)
-        q += f" after:{d - timedelta(days=1)} before:{d + timedelta(days=2)}"
-    else:
-        q += " when:30d"
-    url = "https://news.google.com/rss/search?" + urllib.parse.urlencode({"q": q, "hl": "fr", "gl": "FR", "ceid": "FR:fr"})
-    def f():
-        try:
-            return lire_rss(telecharger(url))
-        except Erreur:
-            if jour:
-                raise
-            return lire_rss(telecharger("https://www.bing.com/news/search?" + urllib.parse.urlencode(
-                {"q": nom_presse(nom, genre) + " bourse", "format": "rss", "setlang": "fr", "cc": "FR"})))
-    r = garder("n:" + q, 86400 * 7 if jour else 3600, f)
-    return (r if jour else sorted(r, key=lambda a: -a["t"]))[:12]
-
-
 # ---------- Portefeuille ----------
 
 def portefeuille(positions):
@@ -506,14 +247,16 @@ def portefeuille(positions):
     chaque ligne est arrondie une fois, et le total est exactement la somme des lignes affichées."""
     en_centimes = lambda *facteurs: argent.entier(math.prod((Decimal(str(f)) for f in facteurs), start=Decimal(100)))
     valeurs = {c["symbole"]: c for c in cotes([p["symbole"] for p in positions])}
-    lignes, total, cout, jour, erreurs = [], 0, 0, 0, 0
+    lignes, total, cout, jour, erreurs, anciens = [], 0, 0, 0, 0, []
     for p in positions:
         c = valeurs.get(p["symbole"], {})
         l = dict(p)
         try:
             if "prix" not in c:
                 raise Erreur(c.get("erreur", "Cours indisponible."))
-            valeur, achat = en_centimes(p["quantite"], c["prix"], en_euros(c["devise"])), en_centimes(p["quantite"], p["pru"])
+            taux, vieux = change(c["devise"])
+            anciens += [t for t in (c.get("ancien"), vieux) if t]
+            valeur, achat = en_centimes(p["quantite"], c["prix"], taux), en_centimes(p["quantite"], p["pru"])
             seance = valeur - argent.entier(valeur / (1 + Decimal(str(max(-99, c["jour"]))) / 100))
             l |= {"prix": c["prix"], "devise": c["devise"], "jour": c["jour"], "mini": c["mini"], "genre": c["genre"], "valeur": valeur,
                   "cout": achat, "gain": valeur - achat}
@@ -538,4 +281,5 @@ def portefeuille(positions):
     except Erreur:
         jours = {}
     return {"dividendes": div, "courbe": [[j * 86400, round(v * 100)] for j, v in sorted(jours.items())],
-            "lignes": sorted(lignes, key=lambda l: -l.get("valeur", 0)), "total": total, "cout": cout, "jour": jour, "incomplet": erreurs}
+            "lignes": sorted(lignes, key=lambda l: -l.get("valeur", 0)), "total": total, "cout": cout, "jour": jour, "incomplet": erreurs,
+            "ancien": min(anciens, default=None)}  # la date du plus vieux cours utilisé, si un fournisseur ne répond pas

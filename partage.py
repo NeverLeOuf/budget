@@ -29,7 +29,7 @@ def extrait(vue, ids):
 def etat(db, mois=None):
     """L'état de l'app pour un invité, sans les conseils : calculés sur une partie des comptes, ils seraient faux."""
     e = moteur.etat(db, mois)
-    e |= {"historique": [], "historique_types": {"jours": [], "types": {}}, "conseils": [], "plan": None, "livrets": [], "cle": False, "sessions": [], "relais": None, "invite": True}
+    e |= {"historique": [], "historique_types": {"jours": [], "types": {}}, "conseils": [], "plan": None, "livrets": [], "cle": False, "sessions": [], "sources": None, "relais": None, "invite": True}
     e["trier"] = e["trier"] | {"n": 0, "marchands": []}
     return e
 

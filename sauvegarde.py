@@ -12,7 +12,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 import base
-from banque import Erreur
+from sources.contrat import Erreur
 
 NOM = re.compile(r"mon-budget-(\d{4}-\d\d)-\d\d\.db")
 JOURS = 14  # copies quotidiennes gardées ; au-delà, la dernière de chaque mois pendant un an

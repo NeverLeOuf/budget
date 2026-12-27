@@ -13,7 +13,7 @@ principal() {
     cp "$source/$f" "$app/.nouveau"
     mv "$app/.nouveau" "$app/$f"
   done < <(cd "$source" && find . -type f)
-  for f in "$app"/*.py "$app"/{web,moteur,stockage}/*; do
+  for f in "$app"/*.py "$app"/{web,moteur,stockage,sources,sources/banques,sources/marches}/*; do
     [ -d "$f" ] || [ -e "$source/${f#"$app"/}" ] || rm -f "$f"  # retiré par la nouvelle version
   done
   # Le lancement en continu activé depuis une autre installation passe sur celle-ci.
