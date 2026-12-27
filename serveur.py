@@ -18,6 +18,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import analyse
+import argent
 import plan
 import appareils
 import banque
@@ -25,6 +26,7 @@ import base
 import bourse
 import claude_avis
 import demo
+import devises
 import fenetre
 import partage
 import sauvegarde
@@ -32,7 +34,7 @@ import sauvegarde
 PORT = int(os.environ.get("BUDGET_PORT", 8765))
 WEB = Path(__file__).resolve().parent / "web"
 FICHIERS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
-            **{f"/{n}.js": (f"{n}.js", "text/javascript") for n in ("socle", "graphes", "argent", "bourse", "outils", "plan", "app", "sw")}, "/icone.svg": ("icone.svg", "image/svg+xml"),
+            **{f"/{n}.js": (f"{n}.js", "text/javascript") for n in ("socle", "graphes", "argent", "bourse", "outils", "plan", "patrimoine", "app", "sw")}, "/icone.svg": ("icone.svg", "image/svg+xml"),
             "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"), "/icone-180.png": ("icone-180.png", "image/png"), "/icone-512.png": ("icone-512.png", "image/png")}
 HOTES = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 VEILLE = 30 * 60  # arrêt automatique sans page ouverte
@@ -52,13 +54,13 @@ TYPES = ("courant", "epargne", "placement", "bien", "pret")
 def montant(v, genre=""):
     if v in (None, ""):
         return None
-    c = banque.centimes(v)
+    c = argent.centimes(v)
     return -abs(c) if genre == "pret" else c  # un prêt est toujours une dette
 
 
-def nombre(v, mini=0.0):
-    """« 1 234,5 » -> 1234.5, en refusant l'infini et les valeurs négatives."""
-    x = float(str(v).replace(",", ".").replace("\u202f", "").replace("\xa0", "").replace(" ", ""))
+def nombre(v, mini=0.0, milliers=False):
+    """« 1 234,5 » -> 1234.5, en refusant l'infini et les valeurs négatives. milliers : « 1.250 » vaut 1250 (un prix) et non 1,25 (une quantité)."""
+    x = float(argent.decimale(v, milliers))
     if not mini <= x < 1e12:
         raise banque.Erreur("Nombre invalide.")
     return x
@@ -100,7 +102,7 @@ def objectif(db, d):
 
 def suivre(db, d):
     s = bourse.verifier(d["symbole"])
-    seuil = lambda k: nombre(d[k]) if d.get(k) not in (None, "") else None
+    seuil = lambda k: nombre(d[k], milliers=True) if d.get(k) not in (None, "") else None
     db.execute("INSERT OR REPLACE INTO suivis VALUES(?,?,?,?)", (s, d["nom"].strip()[:120] or s, seuil("bas"), seuil("haut")))
 
 
@@ -108,7 +110,7 @@ def position(db, d):
     s, q = bourse.verifier(d["symbole"]), nombre(d["quantite"])
     if not q:
         raise banque.Erreur("Indique une quantité.")
-    db.execute("INSERT INTO positions(symbole,nom,quantite,pru) VALUES(?,?,?,?)", (s, d["nom"].strip()[:120] or s, q, nombre(d["pru"])))
+    db.execute("INSERT INTO positions(symbole,nom,quantite,pru) VALUES(?,?,?,?)", (s, d["nom"].strip()[:120] or s, q, nombre(d["pru"], milliers=True)))
 
 
 def regler_plan(db, d):
@@ -129,6 +131,17 @@ def rembourser(db, d):
     db.execute("UPDATE operations SET rembourse=? WHERE id=?", (d.get("depense") or None, d["id"]))
 
 
+TITRES = "titres:portefeuille"
+
+
+def compter_titres(db, d):
+    """Fait entrer le portefeuille de la page Bourse dans le patrimoine, comme un placement tenu à jour par les cours, ou l'en retire."""
+    if not d.get("oui"):
+        db.execute("DELETE FROM comptes WHERE id=?", (TITRES,))
+    elif not db.execute("SELECT 1 FROM comptes WHERE id=?", (TITRES,)).fetchone():
+        db.execute("INSERT INTO comptes(id,nom,banque,type,source) VALUES(?,'Portefeuille de titres','','placement','titres')", (TITRES,))
+
+
 def supprimer_operation(db, d):
     """Cache une opération comptée en trop, ou la remet. Sans elle, une dépense qu'elle remboursait redevient entière."""
     if not db.execute("UPDATE operations SET supprimee=? WHERE id=?", (None if d.get("remettre") else 1, d["id"])).rowcount:
@@ -136,7 +149,7 @@ def supprimer_operation(db, d):
 
 
 LOCALES = {
-    "operation-supprimer": supprimer_operation,
+    "operation-supprimer": supprimer_operation, "titres-patrimoine": compter_titres,
     "note": noter, "rembourse": rembourser,
     "plan": regler_plan,
     "classer": classer, "budget": budget, "objectif": objectif, "suivre": suivre, "position": position,
@@ -152,7 +165,36 @@ def mes_titres(db):
     c = {x["symbole"]: x for x in bourse.cotes([s["symbole"] for s in suivis])}
     for s in suivis:
         s |= {k: v for k, v in c.get(s["symbole"], {}).items() if k != "nom"}
-    return {"suivis": suivis, "portefeuille": bourse.portefeuille(positions)}
+    p = bourse.portefeuille(positions)
+    with verrou:
+        r = db.execute("SELECT solde, solde_date FROM comptes WHERE id=?", (TITRES,)).fetchone()
+        # Un seul cours manquant fausserait le total : on garde alors la dernière valeur complète.
+        neuf = (p["total"], date.today().isoformat())
+        if r and not p["incomplet"] and tuple(r) != neuf:
+            db.execute("UPDATE comptes SET solde=?, solde_date=? WHERE id=?", (*neuf, TITRES))
+            db.commit()
+    return {"suivis": suivis, "portefeuille": p | {"compte": bool(r)}}
+
+
+def actualiser_changes(force=False):
+    """Les taux de la BCE, seulement si un compte n'est pas en euros. Sans réseau, les derniers taux connus servent encore."""
+    try:
+        devises.actualiser(bases["reel"], verrou, bourse.telecharger, force)
+    except Exception as e:
+        print("Taux de change :", type(e).__name__, flush=True)
+
+
+def changes_de_fond():
+    while True:
+        actualiser_changes()
+        time.sleep(3600)
+
+
+def devise_de(d):
+    c = str(d.get("devise") or "EUR").upper()
+    if c not in devises.CONNUES:
+        raise banque.Erreur("Cette devise n'a pas de taux publié par la Banque centrale européenne.")
+    return c
 
 
 MARCHE = {  # lectures publiques : aucune donnée personnelle n'y entre
@@ -201,11 +243,14 @@ def action(nom, db, d):
     if nom == "ajouter":
         if d["type"] not in TYPES or not d["nom"].strip():
             raise B.Erreur("Indique un nom et un type de compte.")
+        devise = devise_de(d)
         with verrou:
-            db.execute("INSERT INTO comptes(id,nom,banque,type,solde,solde_date,source) VALUES(?,?,?,?,?,?,'manuel')",
+            db.execute("INSERT INTO comptes(id,nom,banque,type,solde,solde_date,source,devise) VALUES(?,?,?,?,?,?,'manuel',?)",
                        ("manuel:" + uuid.uuid4().hex, d["nom"].strip(), d.get("banque", "").strip(), d["type"],
-                        montant(d["solde"], d["type"]), date.today().isoformat()))
+                        montant(d["solde"], d["type"]), date.today().isoformat(), devise))
             db.commit()
+        if devise != "EUR" and db is bases["reel"]:
+            actualiser_changes(force=True)
         return {}
     if nom == "supprimer":
         with verrou:  # seulement les comptes sans opérations : saisis à la main ou lus sur le site
@@ -257,20 +302,26 @@ def action(nom, db, d):
             db.commit()
         return {}
     if nom == "csv":
-        ops, ignorees = B.lire_csv(base64.b64decode(d["contenu"]))
+        ops, ignorees, monnaie = B.lire_csv(base64.b64decode(d["contenu"]))
+        devise = devise_de({"devise": monnaie})
         with verrou:
             c = d.get("compte") or "csv:" + uuid.uuid4().hex
             if d.get("compte"):
-                if not db.execute("SELECT 1 FROM comptes WHERE id=?", (c,)).fetchone():
+                r = db.execute("SELECT devise FROM comptes WHERE id=?", (c,)).fetchone()
+                if not r:
                     raise B.Erreur("Compte introuvable.")
+                if monnaie and r[0] != devise:
+                    raise B.Erreur(f"Ce fichier est en {devise} et ce compte en {r[0]} : importe-le vers un autre compte.")
             else:
-                db.execute("INSERT INTO comptes(id,nom,type) VALUES(?,?,'courant')", (c, d.get("nom", "").strip() or "Compte importé"))
+                db.execute("INSERT INTO comptes(id,nom,type,devise) VALUES(?,?,'courant',?)", (c, d.get("nom", "").strip() or "Compte importé", devise))
             n = base.ajouter_operations(db, c, ops)
             if d.get("solde") not in (None, ""):
                 db.execute("UPDATE comptes SET solde=?, solde_date=? WHERE id=?",
                            (montant(d["solde"]), date.today().isoformat(), c))
             db.execute("UPDATE comptes SET maj=COALESCE(maj,?) WHERE id=? AND source='csv'", (date.today().isoformat(), c))
             db.commit()
+        if devise != "EUR":
+            actualiser_changes(force=True)
         return {"ajoutees": n, "deja": len(ops) - n, "ignorees": ignorees}
     if nom == "cle":
         with verrou:
@@ -313,7 +364,9 @@ def action(nom, db, d):
         if not synchro.acquire(blocking=False):
             raise B.Erreur("Une synchro est déjà en cours.")
         try:
-            return {"bilan": B.synchroniser(db, verrou)}
+            bilan = B.synchroniser(db, verrou)
+            actualiser_changes()
+            return {"bilan": bilan}
         finally:
             synchro.release()
     raise B.Erreur("Action inconnue.")
@@ -336,7 +389,9 @@ class Page(BaseHTTPRequestHandler):
         for k, v in {"Content-Type": genre + "; charset=utf-8", "Content-Length": len(corps),
                      "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
                      "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-                     "frame-ancestors 'none'; base-uri 'none'; form-action 'none'", **{k.replace("_", "-"): v for k, v in entetes.items()}}.items():
+                     "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                     "Cross-Origin-Resource-Policy": "same-origin", "Cross-Origin-Opener-Policy": "same-origin",
+                     "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()", **{k.replace("_", "-"): v for k, v in entetes.items()}}.items():
             self.send_header(k, str(v))
         self._headers_buffer.append(b"\r\n")  # en-têtes et contenu partent ensemble
         self.wfile.write(b"".join(self._headers_buffer) + (b"" if code == 304 else corps))
@@ -362,7 +417,7 @@ class Page(BaseHTTPRequestHandler):
         origine = self.headers.get("Origin")
         hote = self.headers.get("Host") or ""
         connu = hote in HOTES if self.local else bool(appareils.HOTE.fullmatch(hote))
-        if not connu or (self.path.startswith("/api/") and self.headers.get("Sec-Fetch-Site") == "cross-site") or (origine and urlparse(origine).netloc != hote):
+        if not connu or (self.path.startswith("/api/") and self.headers.get("Sec-Fetch-Site") not in (None, "none", "same-origin")) or (origine and urlparse(origine).netloc != hote):
             self.close_connection = True
             self.repondre(403, {"erreur": "Accès refusé."})
             return True
@@ -394,25 +449,23 @@ class Page(BaseHTTPRequestHandler):
             return self.repondre(304 if self.headers.get("If-None-Match") == marque else 200, corps, genre, ETag=marque, Cache_Control="no-cache")
         if self.invite is None:
             return self.lire(u, q, bases.get(q.get("mode")))
-        with verrou:  # quel que soit le mode demandé, un invité ne lit que sa copie
-            db = partage.extrait(bases["reel"], self.invite)
-        try:
-            self.lire(u, q, db)
-        finally:
-            db.close()
+        with verrou:  # quel que soit le mode demandé, un invité ne lit que sa copie, refaite dès que ta base change
+            db = base.retenir(bases["reel"], ("invite", date.today(), *sorted(self.invite)), lambda: partage.extrait(bases["reel"], self.invite))
+        self.lire(u, q, db)
 
     def lire(self, u, q, db):
         try:
             if u.path == "/api/vivant":
                 return self.repondre(200, {"app": "mon-budget"})
             if u.path == "/api/etat" and self.invite is not None:
-                return self.repondre(200, {**partage.etat(db, q.get("mois")), "local": False, "heberge": HEBERGE})
+                with verrou:
+                    e = partage.etat(db, q.get("mois"))
+                return self.repondre(200, {**e, "local": False, "heberge": HEBERGE})
             if u.path == "/api/etat" and db:
                 with verrou:
                     e = analyse.etat(db, q.get("mois"))
                     if db is bases["reel"] and any(c["solde"] is not None for c in e["comptes"]):
-                        db.execute("INSERT OR REPLACE INTO historique VALUES(?,?)", (e["aujourdhui"], e["patrimoine"]["total"]))
-                        db.commit()
+                        base.noter_patrimoine(db, e["aujourdhui"], e["patrimoine"])
                     e["plan"] = plan.etablir(e["comptes"], e["essentiel"], e["trier"], e["objectifs"], e["vie"]["solde"], json.loads(base.lire_reglage(db, "plan", "{}")))
                     e["livrets"] = [[n, round(t * 100, 2), p // 100] for n, _, t, p in plan.LIVRETS]
                     e["cle"] = banque.configuree(bases["reel"])
@@ -476,8 +529,10 @@ class Page(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.refuse():
             return
-        taille = int(self.headers.get("Content-Length") or 0)
-        if self.headers.get("X-Budget") != "1" or taille > 20_000_000:
+        taille = self.headers.get("Content-Length") or "0"
+        taille = int(taille) if taille.isascii() and taille.isdigit() else -1
+        # Avant l'association, un inconnu n'envoie qu'un code : quelques octets suffisent.
+        if self.headers.get("X-Budget") != "1" or not 0 <= taille <= (4096 if self.path == "/api/associer" else 20_000_000):
             self.close_connection = True
             return self.repondre(403, {"erreur": "Accès refusé."})
         try:
@@ -540,8 +595,7 @@ def synchro_de_fond():
             banque.synchroniser(db, verrou)
             with verrou:  # note le patrimoine du jour, pour la courbe
                 e = analyse.etat(db)
-                db.execute("INSERT OR REPLACE INTO historique VALUES(?,?)", (e["aujourdhui"], e["patrimoine"]["total"]))
-                db.commit()
+                base.noter_patrimoine(db, e["aujourdhui"], e["patrimoine"])
         except Exception as e:  # réseau coupé, banque en panne : on réessaiera
             print("Synchro de fond :", type(e).__name__, flush=True)
             attente = 2 * 3600
@@ -558,6 +612,7 @@ def main():
     s.daemon_threads, s.relancer = True, False
     threading.Thread(target=surveiller, args=(s,), daemon=True).start()
     threading.Thread(target=sauvegarde.en_continu, args=(bases["reel"], verrou), daemon=True).start()
+    threading.Thread(target=changes_de_fond, daemon=True).start()
     if PERMANENT:
         threading.Thread(target=synchro_de_fond, daemon=True).start()
     print(f"Mon Budget : http://127.0.0.1:{PORT}")

@@ -14,11 +14,12 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.cookies import SimpleCookie
 
 from banque import Erreur
 
+OUBLI = 180  # jours sans visite : un appareil perdu ou revendu ne garde pas l'accès pour toujours
 DUREE, ESSAIS, USAGES = 600, 5, 3  # 3 usages : sur iPhone, Safari et l'icône d'accueil comptent séparément
 HOTE = re.compile(r"[a-z0-9-]+\.[a-z0-9-]+\.ts\.net")
 _code = {}
@@ -64,6 +65,10 @@ def reconnu(db, jeton):
         return False
     e, maintenant = _empreinte(jeton), datetime.now().isoformat(timespec="minutes")
     r = db.execute("SELECT vu FROM appareils WHERE jeton=?", (e,)).fetchone()
+    if r and r[0] < (datetime.now() - timedelta(days=OUBLI)).isoformat():
+        db.execute("DELETE FROM appareils WHERE jeton=?", (e,))
+        db.commit()
+        return False
     if r and r[0][:13] != maintenant[:13]:  # au plus une écriture par heure
         db.execute("UPDATE appareils SET vu=? WHERE jeton=?", (maintenant, e))
         db.commit()

@@ -11,6 +11,8 @@ Lancer : « Mon Budget » dans le menu, ou `./lancer`. Tests : `python3 tests.py
 | `serveur.py` | Serveur local (127.0.0.1:8765), actions |
 | `plan.py` | Le plan : prochaine étape, livrets, matelas |
 | `analyse.py` | Catégories, flux, reste à vivre, alertes, objectifs |
+| `argent.py` | Montants en centimes exacts : lecture, arrondi, parts, conversion |
+| `devises.py` | Taux de change de la Banque centrale européenne, au jour de chaque opération |
 | `banque.py` | Comptes courants par Enable Banking, import CSV |
 | `fenetre.py` | Épargne, PEA et prêts lus dans une fenêtre où tu te connectes |
 | `bourse.py` | Cours et comptes d'entreprises (Yahoo Finance, accès non officiel), presse (RSS), analyses |
@@ -28,5 +30,5 @@ Données : `~/.local/share/mon-budget/` (`budget.db` : tes comptes ; `marche.db`
 
 Sauvegardes : une copie par jour dans `~/.local/share/mon-budget/sauvegardes/`, et une dans le dossier choisi dans Comptes, puis Sauvegarde (clé USB, autre disque ; évite un dossier synchronisé avec un service en ligne, qui enverrait tes données). Pour en restaurer une, quand l'app est arrêtée : `cp copie.db ~/.local/share/mon-budget/budget.db`. La clé Enable Banking n'y figure pas ; une copie venue du second dossier demande aussi d'associer de nouveau tes appareils.
 
-Ce qui sort du PC : les demandes à tes banques et à Enable Banking, et le nom ou symbole des titres consultés. Tes soldes et opérations ne partent que vers tes propres appareils associés, en HTTPS à travers Tailscale, et vers ton serveur si tu utilises `./heberger` (qui y copie aussi la clé de lecture Enable Banking). Si tu invites quelqu'un (Comptes, puis Appareils et partage), ses appareils reçoivent par le même chemin les soldes et opérations des seuls comptes que tu as cochés, jusqu'à ce que tu retires son accès. Si tu cliques sur « Demander à Claude » dans le tri, les libellés affichés sont envoyés à Claude, sans montant ni date.
+Ce qui sort du PC : les demandes à tes banques et à Enable Banking, et le nom ou symbole des titres consultés. Si un de tes comptes n'est pas en euros, l'app télécharge aussi le fichier public des taux de la Banque centrale européenne : le fichier entier, le même pour tout le monde, sans rien dire de tes comptes. Tes soldes et opérations ne partent que vers tes propres appareils associés, en HTTPS à travers Tailscale, et vers ton serveur si tu utilises `./heberger` (qui y copie aussi la clé de lecture Enable Banking). Si tu invites quelqu'un (Comptes, puis Appareils et partage), ses appareils reçoivent par le même chemin les soldes et opérations des seuls comptes que tu as cochés, jusqu'à ce que tu retires son accès. Si tu cliques sur « Demander à Claude » dans le tri, les libellés affichés sont envoyés à Claude, sans montant ni date.
 À revoir : taux des livrets dans `plan.py` (prochaine révision le 1er février 2027, date `REVISION` à avancer) et prélèvements dans `web/outils.js`.

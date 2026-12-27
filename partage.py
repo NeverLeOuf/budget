@@ -27,8 +27,8 @@ def extrait(db, ids):
 def etat(db, mois=None):
     """L'état de l'app pour un invité, sans les conseils : calculés sur une partie des comptes, ils seraient faux."""
     e = analyse.etat(db, mois)
-    e |= {"conseils": [], "plan": None, "livrets": [], "cle": False, "sessions": [], "relais": None, "invite": True}
-    e["trier"] |= {"n": 0, "marchands": []}
+    e |= {"historique": [], "historique_types": {"jours": [], "types": {}}, "conseils": [], "plan": None, "livrets": [], "cle": False, "sessions": [], "relais": None, "invite": True}
+    e["trier"] = e["trier"] | {"n": 0, "marchands": []}
     return e
 
 

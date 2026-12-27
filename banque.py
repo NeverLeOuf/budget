@@ -14,7 +14,9 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 
 import base
+import devises
 from analyse import simplifier
+from argent import centimes
 
 API = "https://api.enablebanking.com"
 
@@ -161,62 +163,62 @@ def enregistrer_session(db, rep, banque, fin):
         if db.execute("SELECT 1 FROM comptes WHERE id=?", (ident,)).fetchone():
             db.execute("UPDATE comptes SET uid=?, session=? WHERE id=?", (c["uid"], rep["session_id"], ident))
         else:
-            db.execute("INSERT INTO comptes(id,nom,banque,type,source,uid,session) VALUES(?,?,?,?,'sync',?,?)",
+            db.execute("INSERT INTO comptes(id,nom,banque,type,source,uid,session,devise) VALUES(?,?,?,?,'sync',?,?,?)",
                        (ident, nom, banque, TYPES.get(c.get("cash_account_type"), "courant"),
-                        c["uid"], rep["session_id"]))
+                        c["uid"], rep["session_id"], devises.normaliser(c.get("currency")) or "EUR"))
     db.commit()
-
-
-def centimes(texte):
-    t = re.sub(r"[^\d,.\-+]", "", str(texte).replace("−", "-"))
-    if "," in t and "." in t:  # le dernier séparateur est celui des décimales
-        t = t.replace("." if t.rfind(",") > t.rfind(".") else ",", "")
-    t = t.replace(",", ".")
-    return round(float(t) * 100)
 
 
 ORDRE_SOLDES = ["ITBD", "CLBD", "XPCR", "ITAV", "CLAV"]
 
 
 def choisir_solde(soldes):
-    """Préfère le solde comptable : le « disponible » peut inclure le découvert autorisé."""
+    """(centimes, devise ou None). Préfère le solde comptable : le « disponible » peut inclure le découvert autorisé."""
     if not soldes:
-        return None
+        return None, None
     s = min(soldes, key=lambda b: ORDRE_SOLDES.index(b.get("balance_type"))
             if b.get("balance_type") in ORDRE_SOLDES else 99)
-    return centimes(s["balance_amount"]["amount"])
+    m = s["balance_amount"]
+    return centimes(m["amount"], milliers=False), devises.normaliser(m.get("currency"))
 
 
 def convertir(t):
     """Opération Enable Banking -> (date, libellé, montant), ou None si non comptabilisée.
 
-    La devise n'est pas filtrée : BoursoBank annonce parfois « XXX » pour un compte en euros.
+    Le montant est dans la devise du compte ; telecharger écarte une opération qui en annonce une autre.
     """
     if t.get("status") not in (None, "BOOK"):
         return None
     jour = t.get("booking_date") or t.get("value_date") or t.get("transaction_date")
     if not jour:
         return None
-    m = abs(centimes(t["transaction_amount"]["amount"]))
+    m = abs(centimes(t["transaction_amount"]["amount"], milliers=False))
     sortie = t.get("credit_debit_indicator") == "DBIT"
     autre = (t.get("creditor") if sortie else t.get("debtor")) or {}
     texte = " ".join(x for x in t.get("remittance_information") or [] if x)
     return jour[:10], texte or autre.get("name") or "Sans libellé", -m if sortie else m
 
 
-def telecharger(app_id, uid, derniere):
-    solde = choisir_solde(appeler(app_id, "GET", f"/accounts/{uid}/balances").get("balances"))
+def telecharger(app_id, uid, derniere, devise="EUR"):
+    """(solde, devise, opérations, premier jour demandé, nombre d'opérations dans une autre devise, écartées)."""
+    solde, annoncee = choisir_solde(appeler(app_id, "GET", f"/accounts/{uid}/balances").get("balances"))
     if derniere:
         params = {"date_from": (date.fromisoformat(derniere[:10]) - timedelta(days=10)).isoformat()}
     else:  # juste après la connexion, les banques acceptent souvent un historique long
         params = {"date_from": (date.today() - timedelta(days=730)).isoformat(), "strategy": "longest"}
-    ops, suite = [], None
+    devise = annoncee or devise  # BoursoBank annonce parfois « XXX » pour un compte en euros : on garde alors celle déjà connue
+    ops, ecartees, suite = [], 0, None
     for _ in range(200):
         r = appeler(app_id, "GET", f"/accounts/{uid}/transactions", continuation_key=suite, **params)
-        ops += [o for o in map(convertir, r.get("transactions") or []) if o]
+        for t in r.get("transactions") or []:
+            if o := convertir(t):
+                if (devises.normaliser(t["transaction_amount"].get("currency")) or devise) == devise:
+                    ops.append(o)
+                else:
+                    ecartees += 1
         suite = r.get("continuation_key")
         if not suite:
-            return solde, ops, params["date_from"] if derniere else None  # au premier appel, la banque peut donner moins que demandé
+            return solde, devise, ops, params["date_from"] if derniere else None, ecartees  # au premier appel, la banque peut donner moins que demandé
     raise Erreur("Trop de pages d'opérations reçues, synchro interrompue.")
 
 
@@ -233,12 +235,14 @@ def synchroniser(db, verrou):
     for c in comptes:
         ligne = {"compte": f"{c['banque']} · {c['nom']}"}
         try:
-            solde, ops, depuis = telecharger(app_id, c["uid"], c["maj"])
+            solde, devise, ops, depuis, ecartees = telecharger(app_id, c["uid"], c["maj"], c["devise"])
+            if ecartees:
+                ligne["ecartees"] = ecartees
             with verrou:
                 ligne["ajoutees"] = base.ajouter_operations(db, c["id"], ops, depuis)
                 maintenant = datetime.now().isoformat(timespec="minutes")
-                db.execute("UPDATE comptes SET maj=?, solde=COALESCE(?,solde), solde_date=? WHERE id=?",
-                           (maintenant, solde, maintenant[:10], c["id"]))
+                db.execute("UPDATE comptes SET maj=?, solde=COALESCE(?,solde), solde_date=?, devise=? WHERE id=?",
+                           (maintenant, solde, maintenant[:10], devise, c["id"]))
                 db.commit()
         except (Erreur, KeyError, ValueError, TypeError) as e:
             ligne["erreur"] = str(e) if isinstance(e, Erreur) else "réponse inattendue de la banque."
@@ -262,7 +266,7 @@ def _date(t):
 
 
 def lire_csv(octets):
-    """Reconnaît les colonnes d'après leurs titres (formats SG, BoursoBank, Fortuneo et proches)."""
+    """(opérations, lignes illisibles, devise ou None). Reconnaît les colonnes d'après leurs titres (SG, BoursoBank, Fortuneo, Revolut et proches)."""
     try:
         texte = octets.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -277,11 +281,12 @@ def lire_csv(octets):
         jour = trouver("DATEOP", "DATE OP", "DATE DE L", "DATE")
         lib = trouver("DETAIL", "LIBELLE", "LABEL", "DESCRIPTION")
         montant, debit, credit = trouver("MONTANT", "AMOUNT"), trouver("DEBIT"), trouver("CREDIT")
+        monnaie = trouver("DEVISE", "CURRENCY")
         if jour is not None and lib is not None and (montant is not None or None not in (debit, credit)):
             break
     else:
         raise Erreur("Je ne reconnais pas les colonnes : il faut une date, un libellé et un montant.")
-    ops, ignorees = [], 0
+    ops, ignorees, vues = [], 0, set()
     for l in lignes[i + 1:]:
         if not any(c.strip() for c in l):
             continue
@@ -296,8 +301,12 @@ def lire_csv(octets):
             if not d:
                 raise ValueError
             ops.append((d, l[lib], m))
+            if monnaie is not None and monnaie < len(l) and (code := devises.normaliser(l[monnaie])):
+                vues.add(code)
         except (ValueError, IndexError):
             ignorees += 1
     if not ops:
         raise Erreur("Aucune opération lisible dans ce fichier.")
-    return ops, ignorees
+    if len(vues) > 1:  # additionner des dollars et des euros donnerait un solde faux
+        raise Erreur(f"Ce fichier mélange plusieurs devises ({', '.join(sorted(vues))}). Exporte un fichier par devise.")
+    return ops, ignorees, next(iter(vues), None)

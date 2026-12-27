@@ -2,6 +2,24 @@
 
 La section du haut est publiée en release à chaque fusion dans `main`, si sa version ne l'est pas encore.
 
+## 1.3.0
+
+### Nouveautés
+
+- **Patrimoine** : une page pour voir combien tu as, où, ce qui a changé et vers quoi tu vas. La courbe se lit au doigt, à la souris ou aux flèches du clavier. La projection suit le montant que tu mets de côté.
+- **Rythme du mois** : tes dépenses jour après jour face à un mois ordinaire, avec le total où le mois finirait. Tes limites disent combien il te reste par jour.
+- **Comptes en devises** : un compte en dollars, livres ou francs est converti au taux du jour de chaque opération, publié par la Banque centrale européenne. Le montant d'origine reste affiché.
+- **Titres dans le patrimoine** : tu peux compter les titres de la page Bourse, s'ils ne sont dans aucun compte.
+- **Interface** : nouvelle barre latérale, graphiques redessinés. La touche M cache les montants, y compris dans les axes et les outils.
+
+### Corrections
+
+- **Montants** : une opération en devise était comptée comme des euros. « 1.250 », « (12,30) » et « 12,30- » étaient mal lus. La part d'un compte joint est arrondie au centime le plus proche : un total peut bouger d'un centime.
+- **Vitesse** : avec 20 000 opérations, les pages se calculent environ sept fois plus vite, et presque instantanément tant que rien ne change.
+- **Sécurité** : un appareil associé perd son accès après 180 jours sans visite. Les autres sites ouverts dans ton navigateur ne peuvent plus interroger l'app.
+
+Tes données existantes sont gardées et complétées au premier lancement.
+
 ## 1.2.0
 
 ### Corrections

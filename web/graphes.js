@@ -1,4 +1,5 @@
 'use strict';
+let idG = 0;
 const SVG = 'http://www.w3.org/2000/svg';
 const s = (t, a = {}, ...x) => { const e = document.createElementNS(SVG, t); for (const k in a) if (a[k] !== null && a[k] !== undefined) e.setAttribute(k, a[k]); e.append(...x.filter(y => y !== null)); return e; };
 
@@ -28,45 +29,62 @@ function graduations(min, max, n = 4) {
   const r = []; for (let v = Math.floor(min / pas) * pas; v < max + pas * .999; v += pas) r.push(+v.toPrecision(12)); return r;
 }
 
+// Montants masqués : un axe rempli de points n'apprend rien, il disparaît.
+const muet = t => t.includes('••');
+/* Le cadre commun aux courbes : grille discrète, échelle, dates tombant sur de vrais débuts de mois. */
+function cadre(svg, L, H, gr, axe, t0, t1) {
+  const bas = gr[0], top = gr.at(-1), cache = muet(axe(top)), g = cache ? 4 : Math.max(...gr.map(v => axe(v).length)) * 7.2 + 12, dr = 10, h = 10, b = 26;
+  const x = t => g + (L - g - dr) * (t - t0) / (t1 - t0 || 1), y = v => h + (H - h - b) * (top - v) / (top - bas);
+  for (const v of gr) svg.append(s('line', {x1: g, x2: L - dr, y1: y(v), y2: y(v), class: v === 0 ? 'zero' : 'grille'}), cache ? '' : s('text', {x: g - 8, y: y(v) + 4, 'text-anchor': 'end'}, axe(v)));
+  const n = Math.max(2, Math.min(7, Math.floor((L - g) / 95))), jours = (t1 - t0) / 864e5, rep = [];
+  if (jours <= 75) for (let i = 0; i < n; i++) { const t = t0 + (t1 - t0) * i / (n - 1); rep.push([t, new Date(t).toLocaleDateString('fr-FR', {day: 'numeric', month: 'short'})]); }
+  else {
+    const mois = jours / 30.44, pas = [1, 2, 3, 6, 12, 24, 36, 60, 120, 240].find(p => mois / p <= n) || 480, d = new Date(t0); let k = d.getFullYear() * 12 + d.getMonth() + 1;
+    for (; ; k++) { const t = +new Date(Math.floor(k / 12), k % 12, 1, 12); if (t > t1) break; if (k % pas === 0) rep.push([t, pas >= 12 || k % 12 === 0 ? String(Math.floor(k / 12)) : new Date(t).toLocaleDateString('fr-FR', {month: 'short'})]); }
+  }
+  for (const [t, nom] of rep) { const X = x(t), w = nom.length * 3.6; svg.append(s('text', {x: Math.min(L - 2 - w, Math.max(w + 2, X)), y: H - 6, 'text-anchor': 'middle'}, nom)); }
+  return {x, y, g, dr, h, b, bas, top, temps: X => t0 + (X - g) / (L - g - dr) * (t1 - t0)};
+}
+/* Survol, doigt et flèches du clavier : le même curseur. montrer(t) reçoit un temps et renvoie [x, texte], ou null pour tout cacher. */
+function curseur(svg, C, H, points, montrer) {
+  const ligne = s('line', {y1: C.h, y2: H - C.b, class: 'curseur', visibility: 'hidden'}); let ici = points.length - 1; svg.append(ligne);
+  const voir = (t, ev) => { const r = montrer(t); if (!r) return; ligne.setAttribute('x1', r[0]); ligne.setAttribute('x2', r[0]); ligne.setAttribute('visibility', 'visible'); if (r[1]) bulle(ev, r[1]); };
+  const cacher = () => { cacherBulle(); ligne.setAttribute('visibility', 'hidden'); montrer(null); };
+  svg.onpointermove = svg.onpointerdown = ev => { if (performance.now() - defile < 120) return; voir(C.temps(ev.clientX - svg.getBoundingClientRect().left), ev); };
+  svg.onpointerleave = svg.onblur = cacher; svg.setAttribute('tabindex', 0);
+  svg.onkeydown = ev => { const d = {ArrowLeft: -1, ArrowRight: 1}[ev.key]; if (!d) return; ev.preventDefault(); ici = Math.max(0, Math.min(points.length - 1, ici + d * (ev.shiftKey ? Math.ceil(points.length / 12) : 1)));
+    const r = svg.getBoundingClientRect(); voir(points[ici], {clientX: r.left + C.x(points[ici]), clientY: r.top + 40}); };
+}
+const cherche = (pts, t) => { let a = 0, z = pts.length - 1; while (a < z) { const m = a + z >> 1; if (pts[m][0] < t) a = m + 1; else z = m; } return a && t - pts[a - 1][0] < pts[a][0] - t ? a - 1 : a; };
+
 /* Courbes : series [{nom, pts:[[temps, valeur]], couleur, tirets, epais}], une seule échelle.
-   marques : [{t, texte, clic}] sur la première série. */
-function courbes({series, format, axe = format, hauteur = 260, nom, zero = false, aire = false, bande, legende = true, marques = [], date = t => new Date(t).toLocaleDateString('fr-FR', LONG)}) {
+   marques : [{t, texte, clic}] sur la première série. repere : {v, texte}, une ligne horizontale. survol(t ou null) remplace la bulle. */
+function courbes({series, format, axe = format, hauteur = 260, nom, zero = false, aire = false, bande, legende = true, marques = [], repere, survol, date = t => new Date(t).toLocaleDateString('fr-FR', LONG)}) {
   series = series.filter(x => x.pts.length > 1);
   if (!series.length) return el('p.doux', {}, 'Pas encore assez de données pour tracer une courbe.');
   const fig = figure(hauteur, nom, (svg, L, H) => {
-    const tous = series.flatMap(x => x.pts), vals = [...tous.map(p => p[1]), ...(bande || []).flatMap(p => [p[1], p[2]])];
+    const vals = [...series.flatMap(x => x.pts).map(p => p[1]), ...(bande || []).flatMap(p => [p[1], p[2]]), ...(repere ? [repere.v] : [])];
     let bas = Infinity, top = -Infinity; for (const v of vals) { if (v < bas) bas = v; if (v > top) top = v; }
     if (zero) { bas = Math.min(0, bas); top = Math.max(0, top); }
-    const gr = graduations(bas, top); bas = gr[0]; top = gr.at(-1);
-    const g = Math.max(...gr.map(v => axe(v).length)) * 7.2 + 12, dr = 10, h = 10, b = 26;
     const t0 = Math.min(...series.map(x => x.pts[0][0])), t1 = Math.max(...series.map(x => x.pts.at(-1)[0]));
-    const x = t => g + (L - g - dr) * (t - t0) / (t1 - t0 || 1), y = v => h + (H - h - b) * (top - v) / (top - bas);
-    for (const v of gr) svg.append(s('line', {x1: g, x2: L - dr, y1: y(v), y2: y(v), class: v === 0 ? 'zero' : 'grille'}), s('text', {x: g - 8, y: y(v) + 4, 'text-anchor': 'end'}, axe(v)));
-    const nT = Math.max(2, Math.min(6, Math.floor((L - g) / 120))), duree = (t1 - t0) / 864e5;
-    for (let i = 0; i < nT; i++) { const t = t0 + (t1 - t0) * i / (nT - 1);
-      svg.append(s('text', {x: x(t), y: H - 6, 'text-anchor': i ? i === nT - 1 ? 'end' : 'middle' : 'start'}, new Date(t).toLocaleDateString('fr-FR', duree > 1500 ? {year: 'numeric'} : duree > 200 ? {month: 'short', year: '2-digit'} : {day: 'numeric', month: 'short'}))); }
+    const C = cadre(svg, L, H, graduations(bas, top), axe, t0, t1), {x, y} = C, sol = y(C.top > 0 ? Math.max(C.bas, 0) : C.bas);
+    if (repere) svg.append(s('line', {x1: C.g, x2: L - C.dr, y1: y(repere.v), y2: y(repere.v), class: 'repere'}), s('text', {x: L - C.dr, y: y(repere.v) - 6, 'text-anchor': 'end', class: 'nom'}, repere.texte));
     if (bande) svg.append(s('path', {d: bande.map((p, k) => (k ? 'L' : 'M') + x(p[0]) + ' ' + y(p[2])).join('') + [...bande].reverse().map(p => 'L' + x(p[0]) + ' ' + y(p[1])).join('') + 'Z', fill: 'var(--s1)', opacity: .16}));
     for (const [i, se] of [...series.entries()].reverse()) {
-      const d = se.pts.map((p, k) => (k ? 'L' : 'M') + x(p[0]).toFixed(1) + ' ' + y(p[1]).toFixed(1)).join('');
-      if (aire && !i) svg.append(s('path', {d: `${d}L${x(se.pts.at(-1)[0])} ${y(top > 0 ? Math.max(bas, 0) : bas)}L${x(se.pts[0][0])} ${y(top > 0 ? Math.max(bas, 0) : bas)}Z`, fill: se.couleur, opacity: .12}));
+      const d = se.pts.map((p, k) => (k ? 'L' : 'M') + x(p[0]).toFixed(1) + ' ' + y(p[1]).toFixed(1)).join(''), fin = se.pts.at(-1);
+      if (aire && !i) { const id = 'a' + ++idG; svg.append(s('defs', {}, s('linearGradient', {id, x1: 0, x2: 0, y1: 0, y2: 1}, s('stop', {offset: 0, style: `stop-color:${se.couleur};stop-opacity:.22`}), s('stop', {offset: 1, style: `stop-color:${se.couleur};stop-opacity:.02`}))), s('path', {d: `${d}L${x(fin[0])} ${sol}L${x(se.pts[0][0])} ${sol}Z`, fill: `url(#${id})`})); }
       svg.append(s('path', {d, fill: 'none', stroke: se.couleur, 'stroke-width': se.epais || 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'stroke-dasharray': se.tirets ? '2 6' : null}));
+      if (!i) svg.append(s('circle', {cx: x(fin[0]), cy: y(fin[1]), r: 4, fill: se.couleur, class: 'rond'}));
     }
-    const cherche = (pts, t) => { let a = 0, z = pts.length - 1; while (a < z) { const m = a + z >> 1; if (pts[m][0] < t) a = m + 1; else z = m; } return a && t - pts[a - 1][0] < pts[a][0] - t ? a - 1 : a; };
-    const ligne = s('line', {y1: h, y2: H - b, class: 'curseur', visibility: 'hidden'}), ronds = series.map(se => s('circle', {r: 4, fill: se.couleur, class: 'rond', visibility: 'hidden'}));
-    svg.append(ligne, ...ronds);
-    const montrer = ev => {
-      if (performance.now() - defile < 120) return;
-      const r = svg.getBoundingClientRect(), t = t0 + (ev.clientX - r.left - g) / (L - g - dr) * (t1 - t0);
-      const ref = series.map(se => se.pts[cherche(se.pts, t)]).sort((p, q) => Math.abs(p[0] - t) - Math.abs(q[0] - t))[0][0];
-      ligne.setAttribute('x1', x(ref)); ligne.setAttribute('x2', x(ref)); ligne.setAttribute('visibility', 'visible');
-      const txt = [el('strong', {}, date(ref))];
+    const ronds = series.map(se => s('circle', {r: 4.5, fill: se.couleur, class: 'rond', visibility: 'hidden'})); svg.append(...ronds);
+    curseur(svg, C, H, series.length > 1 ? [...new Set(series.flatMap(se => se.pts.map(p => p[0])))].sort((a, b) => a - b) : series[0].pts.map(p => p[0]), t => {
+      if (t === null) { ronds.forEach(r => r.setAttribute('visibility', 'hidden')); survol?.(null); return null; }
+      const ref = series.map(se => se.pts[cherche(se.pts, t)]).sort((p, q) => Math.abs(p[0] - t) - Math.abs(q[0] - t))[0][0], txt = [el('strong', {}, date(ref))];
       series.forEach((se, i) => { const p = se.pts[cherche(se.pts, ref)], la = Math.abs(p[0] - ref) <= Math.max(4 * 864e5, (t1 - t0) / 200) && ref <= se.pts.at(-1)[0] + 864e5 && ref >= se.pts[0][0] - 864e5;
         ronds[i].setAttribute('visibility', la ? 'visible' : 'hidden'); if (!la) return;
-        ronds[i].setAttribute('cx', x(p[0])); ronds[i].setAttribute('cy', y(p[1])); txt.push(el('div', {}, el('i.pastille', {style: 'background:' + se.couleur}), `${se.nom} : ${format(p[1])}`)); });
-      bulle(ev, txt);
-    };
-    svg.onpointermove = svg.onpointerdown = montrer;
-    svg.onpointerleave = () => { cacherBulle(); ligne.setAttribute('visibility', 'hidden'); ronds.forEach(r => r.setAttribute('visibility', 'hidden')); };
+        ronds[i].setAttribute('cx', x(p[0])); ronds[i].setAttribute('cy', y(p[1])); txt.push(el('.ligne-b', {}, el('i.pastille', {style: 'background:' + se.couleur}), el('span', {}, se.nom), el('b', {}, format(p[1])))); });
+      survol?.(ref); return [x(ref), survol ? null : txt];
+    });
     for (const m of marques) {
       const p = series[0].pts[cherche(series[0].pts, m.t)]; if (Math.abs(p[0] - m.t) > 3 * 864e5) continue;
       const c = s('circle', {cx: x(p[0]), cy: y(p[1]), r: 6, class: 'marque-j', tabindex: 0, role: 'button', 'aria-label': m.texte}), z = s('circle', {cx: x(p[0]), cy: y(p[1]), r: 14, fill: 'transparent', class: 'clic'});
@@ -78,13 +96,27 @@ function courbes({series, format, axe = format, hauteur = 260, nom, zero = false
   return el('div', {}, legende && series.length > 1 && el('.legende', {}, series.map(x => el('span', {}, el('i', {className: 'trait' + (x.tirets ? ' tirets' : ''), style: 'color:' + x.couleur}), x.nom))), fig);
 }
 
+/* Aires empilées : jours [temps], series [{nom, couleur, vals}]. Un filet de la couleur du fond sépare les couches. */
+function aires({jours, series, format, hauteur = 260, nom}) {
+  series = series.map(x => ({...x, vals: x.vals.map(v => Math.max(0, v))})).filter(x => x.vals.some(v => v > 0));
+  const cumul = []; for (const [i, x] of series.entries()) cumul.push(x.vals.map((v, k) => v + (i ? cumul[i - 1][k] : 0)));
+  const total = cumul.at(-1);
+  return el('div', {}, el('.legende', {}, series.map(x => el('span', {}, el('i.pastille', {style: 'background:' + x.couleur}), x.nom))), figure(hauteur, nom, (svg, L, H) => {
+    const C = cadre(svg, L, H, graduations(0, Math.max(...total)), format, jours[0], jours.at(-1)), {x, y} = C, trace = l => l.map((v, k) => (k ? 'L' : 'M') + x(jours[k]).toFixed(1) + ' ' + y(v).toFixed(1)).join('');
+    series.forEach((se, i) => { const bas = i ? cumul[i - 1] : total.map(() => 0);
+      svg.append(s('path', {d: trace(cumul[i]) + bas.map((v, k) => [x(jours[k]), y(v)]).reverse().map(p => `L${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join('') + 'Z', fill: se.couleur, class: 'couche'})); });
+    curseur(svg, C, H, jours, t => { if (t === null) return null; const k = cherche(jours.map(j => [j]), t);
+      return [x(jours[k]), [el('strong', {}, new Date(jours[k]).toLocaleDateString('fr-FR', LONG)), ...series.map(se => el('.ligne-b', {}, el('i.pastille', {style: 'background:' + se.couleur}), el('span', {}, se.nom), el('b', {}, format(se.vals[k])))).reverse(), el('.ligne-b.total', {}, el('span', {}, 'Total'), el('b', {}, format(total[k])))]]; });
+  }));
+}
+
 /* Barres groupées par mois : [[mois, a, b]] */
 function barres(donnees, noms, couleurs, format, clic, hauteur = 220, choisi) {
   if (!donnees.length) return el('p.doux', {}, 'Aucune donnée.');
   return el('div', {}, el('.legende', {}, noms.map((n, i) => el('span', {}, el('i.pastille', {style: 'background:' + couleurs[i]}), n))), figure(hauteur, noms.join(' et '), (svg, L, H) => {
-    const vals = donnees.flatMap(d => d.slice(1)), gr = graduations(Math.min(0, ...vals), Math.max(1, ...vals), 3), bas = gr[0], top = gr.at(-1), g = Math.max(...gr.map(v => format(v).length)) * 7.2 + 12, b = 26, h = 8;
+    const vals = donnees.flatMap(d => d.slice(1)), gr = graduations(Math.min(0, ...vals), Math.max(1, ...vals), 3), bas = gr[0], top = gr.at(-1), cache = muet(format(top)), g = cache ? 4 : Math.max(...gr.map(v => format(v).length)) * 7.2 + 12, b = 26, h = 8;
     const y = v => h + (H - h - b) * (top - v) / (top - bas), pas = (L - g - 6) / donnees.length, k = noms.length, w = Math.min(24, (pas * .7 - 2 * (k - 1)) / k);
-    for (const v of gr) svg.append(s('line', {x1: g, x2: L, y1: y(v), y2: y(v), class: v === 0 ? 'zero' : 'grille'}), s('text', {x: g - 8, y: y(v) + 4, 'text-anchor': 'end'}, format(v)));
+    for (const v of gr) svg.append(s('line', {x1: g, x2: L, y1: y(v), y2: y(v), class: v === 0 ? 'zero' : 'grille'}), cache ? '' : s('text', {x: g - 8, y: y(v) + 4, 'text-anchor': 'end'}, format(v)));
     donnees.forEach((d, i) => {
       const cx = g + pas * (i + .5), t = String(d[0]).length > 4 ? jour(d[0] + '-01', {month: 'short'}) : d[0];
       const gr2 = s('g', {class: clic ? 'clic' : null, opacity: choisi && choisi !== d[0] ? .4 : 1}, s('rect', {x: g + pas * i, y: h, width: pas, height: H - h - b, fill: 'transparent'}));
@@ -104,7 +136,6 @@ function mini(vals, hausse, L = 96, H = 30) {
 
 /* Diagramme de flux : rentrées -> total -> grands postes -> catégories. L'épaisseur est proportionnelle au montant. */
 const TEINTES = {Essentiel: 'var(--s1)', Plaisirs: 'var(--s2)', 'Épargne': 'var(--s3)', Reste: 'var(--s3)', 'À trier': 'var(--gris)'};
-let idG = 0;
 function sankey(F, clic) {
   const total = F.entrees.reduce((a, e) => a + e.total, 0);
   if (!total) return el('p.doux', {}, 'Aucun mouvement sur cette période.');

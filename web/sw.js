@@ -1,5 +1,5 @@
 // Garde l'habillage de l'app pour l'ouvrir même si le PC est éteint. Les données bancaires ne sont jamais mises en cache.
-const NOM = 'mon-budget-16', BASE = ['/', '/style.css', '/socle.js', '/graphes.js', '/argent.js', '/bourse.js', '/outils.js', '/plan.js', '/app.js', '/icone.svg'];
+const NOM = 'mon-budget-17', BASE = ['/', '/style.css', '/socle.js', '/graphes.js', '/argent.js', '/bourse.js', '/outils.js', '/plan.js', '/patrimoine.js', '/app.js', '/icone.svg'];
 addEventListener('install', ev => { skipWaiting(); ev.waitUntil(caches.open(NOM).then(c => c.addAll(BASE))); });
 addEventListener('activate', ev => ev.waitUntil(clients.claim()));
 addEventListener('fetch', ev => {
