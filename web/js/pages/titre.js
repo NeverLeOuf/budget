@@ -39,7 +39,7 @@ function fiche(d) {
           j &&
             el(
               'p',
-              {style: 'margin-top:10px'},
+              {style: 'margin-top:8px'},
               el('span.doux', {}, 'Parus ce jour-là ou à un jour près : un lien possible, pas une preuve. '),
               el('button.lien', {onclick: () => ouvrirPresse()}, 'Revenir aux derniers articles'),
             ),
@@ -391,7 +391,7 @@ function fiche(d) {
       ),
       el(
         'p.doux',
-        {style: 'margin:10px 0 0'},
+        {style: 'margin:8px 0 0'},
         'Dividendes réinvestis, avant impôts et frais. Le passé ne dit rien de la suite.',
       ),
     ),

@@ -4,7 +4,8 @@ import {calme, el} from './dom.js';
 import {masque} from './etat.js';
 import {euros} from './format.js';
 
-export const DUREE = 450;
+export const DUREE = 320;
+export const COURBE = 'cubic-bezier(.22,.8,.2,1)'; // la même que --courbe dans jetons.css
 export const doux = t => 1 - (1 - t) ** 3; // rapide au départ, posé à l'arrivée
 
 // avancer(part de 0 à 1) à chaque image. La dernière image vaut toujours exactement 1.
@@ -58,15 +59,17 @@ export function montant(cle, centimes, ecrire = c => euros(c, 0)) {
   });
 }
 
+// Un élément qui part de sa taille d'avant, sans refaire la mise en page. de : ancienne taille sur nouvelle.
+export function etirer(noeud, axe, de) {
+  if (calme.matches || Math.abs(de - 1) < 0.002) return;
+  noeud.animate([{transform: `scale${axe}(${de})`}, {transform: 'none'}], {duration: DUREE, easing: COURBE});
+}
+
 // La barre pleine d'une jauge, largeur en pour cent.
 export function jauge(cle, part, attrs = {}) {
   const largeur = Math.max(0, Math.min(100, part || 0));
   const noeud = el('i', {...attrs, style: `width:${largeur}%;${attrs.style || ''}`});
   return animable(noeud, cle, {largeur}, avant => {
-    if (avant.largeur === largeur || calme.matches) return;
-    noeud.animate([{width: avant.largeur + '%'}, {width: largeur + '%'}], {
-      duration: DUREE,
-      easing: 'cubic-bezier(.2,.7,.2,1)',
-    });
+    if (largeur) etirer(noeud, 'X', avant.largeur / largeur);
   });
 }

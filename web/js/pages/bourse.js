@@ -100,7 +100,7 @@ function portefeuille(p) {
             ? el('p.doux', {}, 'La valeur de tes titres reviendra avec les cours. Rien n’est perdu.')
             : el(
                 '.chiffres',
-                {style: 'margin:8px 0 18px'},
+                {style: 'margin:8px 0 16px'},
                 chiffre(
                   el(
                     'span',
@@ -123,7 +123,7 @@ function portefeuille(p) {
           p.courbe.length > 1
             ? el(
                 'div',
-                {style: 'margin-bottom:18px'},
+                {style: 'margin-bottom:16px'},
                 courbes({
                   nom: 'Valeur de tes titres sur un an',
                   hauteur: 200,

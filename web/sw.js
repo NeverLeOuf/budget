@@ -1,5 +1,5 @@
 // Garde l'habillage de l'app pour l'ouvrir même si le PC est éteint. Les données bancaires ne sont jamais mises en cache.
-const NOM = 'mon-budget-19';
+const NOM = 'mon-budget-20';
 const BASE = [
   '/',
   '/theme.js',
@@ -18,6 +18,8 @@ const BASE = [
   '/js/composants/discret.js',
   '/js/composants/feuille.js',
   '/js/composants/figure.js',
+  '/js/composants/fil.js',
+  '/js/composants/glisse.js',
   '/js/composants/icones.js',
   '/js/composants/limites.js',
   '/js/composants/message.js',
@@ -34,8 +36,10 @@ const BASE = [
   '/js/noyau/format.js',
   '/js/noyau/gestes.js',
   '/js/noyau/navigation.js',
+  '/js/noyau/passage.js',
   '/js/noyau/rendu.js',
   '/js/noyau/reserve.js',
+  '/js/noyau/ressort.js',
   '/js/noyau/rubriques.js',
   '/js/noyau/theme.js',
   '/js/pages/accueil.js',

@@ -1,11 +1,12 @@
 // Démarrage : les pages, les raccourcis, puis la première lecture.
 import {E} from './noyau/etat.js';
-import {$, calme, contenu, el} from './noyau/dom.js';
+import {$, contenu, el} from './noyau/dom.js';
 import {lire, NonAssocie, panne, siNonAssocie} from './noyau/api.js';
 import {
   basculer,
   charger,
   dessiner,
+  passer,
   installer,
   preparer,
   rafraichirAuRetour,
@@ -17,6 +18,7 @@ import {balayer} from './noyau/gestes.js';
 import {teinterBarre} from './noyau/theme.js';
 import {basculerDiscret} from './composants/discret.js';
 import {dire} from './composants/message.js';
+import {glisser} from './composants/glisse.js';
 import {carte} from './composants/base.js';
 import {accueil} from './pages/accueil.js';
 import {actus, mesSujets, urlSujets} from './pages/actus.js';
@@ -82,6 +84,8 @@ balayer(
   sens => (location.hash = voisine(sens)),
 );
 teinterBarre();
+glisser($('#onglets'), {axe: 'y'});
+glisser($('#modes'));
 
 // ---------- Position : « Précédent » ramène exactement où on était ----------
 history.scrollRestoration = 'manual';
@@ -104,10 +108,9 @@ addEventListener('hashchange', () => {
   const y = history.state?.y || 0;
   dire('');
   contenu.style.minHeight = '';
-  dessiner();
+  passer();
   if (!y) contenu.style.minHeight = '';
   scrollTo(0, y);
-  if (!calme.matches) contenu.animate({opacity: [0.35, 1]}, {duration: 110, easing: 'ease-out'});
 });
 
 // ---------- Vie de l'app ----------

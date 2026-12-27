@@ -25,16 +25,16 @@ export function prets() {
         return el('p', {}, `${c.titre} : la banque n'a pas donné le capital restant. Saisis-le dans Patrimoine.`);
       return el(
         'div',
-        {style: 'margin-bottom:14px'},
+        {style: 'margin-bottom:16px'},
         el(
           '.outils.entre',
-          {style: 'margin:0 0 6px'},
+          {style: 'margin:0 0 8px'},
           el('strong', {}, c.titre),
           el('span.m', {}, euros(r, 0) + ' restants'),
         ),
         fait !== null && [
           el('.rail', {}, el('i', {style: `width:${100 * fait}%;background:var(--cat-3)`})),
-          el('p.doux', {style: 'margin-top:6px'}, `${pct(fait, 0, false)} remboursé sur ${euros(d.initial, 0)}`),
+          el('p.doux', {style: 'margin-top:8px'}, `${pct(fait, 0, false)} remboursé sur ${euros(d.initial, 0)}`),
         ],
         el(
           'dl.detail',

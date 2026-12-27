@@ -62,7 +62,7 @@ function totalEtEcart(connus) {
       !masque &&
       el('span', {className: 'var ' + (ecart < 0 ? 'moins' : 'plus')}, ` (${pct(ecart / premier[1])})`);
     const cetteAnnee = premier[0].slice(0, 4) === E.aujourdhui.slice(0, 4);
-    return [ecartDe(ecart), part || '', ` depuis le ${jour(premier[0], cetteAnnee ? undefined : LONG)}`];
+    return [ecartDe(ecart), part || '', ` depuis le ${jour(premier[0], cetteAnnee ? undefined : {...LONG, month: 'short'})}`];
   };
   sous.replaceChildren(...depuis(total));
   const survol = t => {

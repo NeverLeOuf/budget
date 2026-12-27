@@ -6,6 +6,17 @@
 [hidden] {
   display: none !important;
 }
+/* Un chiffre qui change ne fait pas bouger ses voisins. */
+data,
+dd,
+input,
+.nombre,
+.reste,
+.reglage,
+.phrase,
+.go.large {
+  font-variant-numeric: tabular-nums;
+}
 html {
   scrollbar-gutter: stable;
 }
@@ -35,8 +46,9 @@ header {
   letter-spacing: -0.01em;
 }
 #onglets {
+  position: relative;
   display: grid;
-  gap: 2px;
+  gap: var(--e1);
 }
 header svg {
   width: 20px;
@@ -84,10 +96,6 @@ header svg {
 }
 #onglets a[aria-current] {
   color: var(--encre);
-  background: var(--carte);
-  box-shadow:
-    0 0 0 1px var(--trait),
-    var(--ombre);
 }
 .bas {
   margin-top: auto;
@@ -126,7 +134,8 @@ kbd {
   color: var(--encre);
 }
 main {
-  padding: 32px clamp(16px, 3.5vw, 48px) 72px;
+  padding: var(--e6) clamp(var(--e4), 3.5vw, var(--e7)) var(--e7);
+  overflow-x: clip;
   max-width: 1240px;
   width: 100%;
   margin-inline: auto;
@@ -146,7 +155,7 @@ h2 {
 }
 h3 {
   font-size: var(--texte-m);
-  margin: var(--e5) 0 var(--e2);
+  margin: var(--e4) 0 var(--e2);
 }
 p {
   margin: 0 0 var(--e2);
@@ -176,9 +185,9 @@ button {
 section {
   background: var(--carte);
   border: 1px solid var(--trait);
-  border-radius: var(--rayon-xl);
+  border-radius: var(--rayon-l);
   box-shadow: var(--ombre);
-  padding: var(--e5) var(--e6);
+  padding: var(--e5);
   margin-bottom: var(--e4);
 }
 section > :last-child {
@@ -208,7 +217,7 @@ section > :last-child {
   line-height: 1.05;
   letter-spacing: -0.025em;
   font-variant-numeric: tabular-nums;
-  margin: 2px 0 var(--e2);
+  margin: 0 0 var(--e2);
 }
 a.go,
 a.sec {
@@ -253,7 +262,7 @@ a.sec {
 .jumelage {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--e6);
+  gap: var(--e5);
   align-items: center;
 }
 .jumelage > div {
@@ -284,7 +293,7 @@ small {
 .chiffres {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
-  gap: var(--e4) var(--e6);
+  gap: var(--e4) var(--e5);
   margin-top: var(--e4);
 }
 .chiffres b {
@@ -349,17 +358,19 @@ ul.puces {
 .etiq {
   font-weight: 600;
   font-size: var(--texte-s);
-  padding: 1px var(--e2);
+  padding: 0 var(--e2);
   border-radius: var(--rayon-m);
   border: 1px solid currentColor;
   white-space: nowrap;
 }
 .choix {
+  position: relative;
   display: inline-flex;
   flex-wrap: wrap;
+  touch-action: pan-y;
   background: var(--creux);
-  border-radius: var(--rayon-m);
-  padding: 3px;
+  border-radius: var(--rayon-l);
+  padding: var(--e1);
 }
 .choix button {
   min-height: 34px;
@@ -370,9 +381,19 @@ ul.puces {
   font-weight: 500;
 }
 .choix button[aria-pressed='true'] {
-  background: var(--carte);
   color: var(--encre);
-  box-shadow: 0 0 0 1px var(--trait);
+}
+/* Le repère du choix courant : il glisse sous les mots, qui ne bougent pas. */
+.glisse {
+  position: absolute;
+  contain: strict;
+  pointer-events: none;
+  border-radius: var(--rayon-m);
+  background: var(--releve);
+  border: 1px solid var(--trait);
+}
+.glisse ~ * {
+  position: relative;
 }
 .outils {
   display: flex;
@@ -406,8 +427,8 @@ label select {
   font-size: var(--texte-m);
 }
 .go {
-  background: var(--encre);
-  color: var(--carte);
+  background: var(--accent);
+  color: var(--sur-accent);
   font-weight: 600;
 }
 .go:hover {
@@ -433,13 +454,13 @@ label select {
   position: relative;
   height: 8px;
   background: var(--creux);
-  border-radius: var(--rayon-s);
+  border-radius: var(--rayon-plein);
 }
 .rail i {
   position: absolute;
   inset: 0 auto 0 0;
   background: var(--accent);
-  border-radius: var(--rayon-s);
+  border-radius: var(--rayon-plein);
   max-width: 100%;
 }
 .rail i.trop {
@@ -455,19 +476,19 @@ label select {
 }
 .part {
   display: flex;
-  gap: 2px;
+  gap: var(--e1);
   height: 12px;
   margin: var(--e4) 0 var(--e1);
 }
 .part i {
-  border-radius: var(--rayon-s);
+  border-radius: var(--rayon-plein);
   min-width: 3px;
 }
 .pastille {
   display: inline-block;
   width: 9px;
   height: 9px;
-  border-radius: var(--rayon-s);
+  border-radius: var(--rayon-plein);
   margin-right: var(--e2);
 }
 #message {
@@ -572,10 +593,10 @@ svg .val {
 }
 .ruban {
   opacity: 0.42;
-  transition: opacity 0.15s;
+  transition: opacity var(--vif);
 }
 .ruban.neuf {
-  animation: venir 0.5s ease-out backwards;
+  animation: venir var(--grand) var(--courbe) backwards;
 }
 .ruban:hover {
   opacity: 0.72;
@@ -785,7 +806,7 @@ ol li {
 }
 code {
   background: var(--creux);
-  padding: 2px var(--e2);
+  padding: 0 var(--e2);
   border-radius: var(--rayon-m);
   overflow-wrap: anywhere;
 }

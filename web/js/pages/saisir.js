@@ -180,6 +180,6 @@ export function saisir() {
   date.hidden = true;
   proposer();
   dessinerCategories();
-  ouvrirFeuille('Noter une opération', formulaire);
-  somme.focus(); // dans le geste même : c'est ce qui ouvre le clavier d'un iPhone
+  ouvrirFeuille('Noter une opération', document.querySelector('#noter'), formulaire);
+  somme.focus({preventScroll: true}); // dans le geste même : c'est ce qui ouvre le clavier d'un iPhone
 }

@@ -46,7 +46,7 @@ export function acheter() {
               ];
       return [
         el('span', {className: 'verdict ' + cl}, el('i', {'aria-hidden': 'true'}, sg), 'Jusqu’au ' + jour(v.horizon)),
-        el('.geant', {style: 'font-size:38px;margin:10px 0 4px'}, titre),
+        el('.geant', {style: 'margin:8px 0 4px'}, titre),
         el('p', {}, txt),
         duel([
           ['Par jour, sans cet achat', Math.max(0, v.par_jour), euros(Math.max(0, v.par_jour), 0), 'var(--cat-1)'],

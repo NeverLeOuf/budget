@@ -38,7 +38,7 @@ export function objectifs() {
       el('.rail', {}, jauge('objectif ' + o.id, (100 * o.deja) / o.cible, {style: 'background:var(--cat-3)'})),
       el(
         'p.doux',
-        {style: 'margin-top:6px'},
+        {style: 'margin-top:8px'},
         o.reste
           ? `Il faut ${euros(o.par_mois, 0)} par mois pendant ${o.mois} mois.${E.essentiel && o.par_mois > E.essentiel.revenus - E.essentiel.depenses ? ' C’est plus que ce que tu mets de côté en ce moment : repousse la date ou baisse le montant.' : ''}`
           : 'Objectif atteint.',

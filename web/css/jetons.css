@@ -3,7 +3,7 @@
 :root {
   color-scheme: light dark;
 
-  /* Textes : sept tailles */
+  /* Textes : huit tailles */
   --police: 'Adwaita Sans', 'Inter', system-ui, 'Noto Sans', sans-serif;
   --texte-xs: 12px;
   --texte-s: 14px;
@@ -13,22 +13,30 @@
   --texte-xxl: 28px;
   --texte-geant: clamp(36px, 3.6vw, 48px);
 
-  /* Rayons d'angle : jauge, commande, encart, carte, cercle */
-  --rayon-s: 4px;
+  --texte-heros: clamp(56px, 7vw, 80px);
+
+  /* Rayons d'angle : commande, carte, fenêtre, pilule. Rien d'autre. */
   --rayon-m: 8px;
   --rayon-l: 12px;
   --rayon-xl: 16px;
-  --rayon-rond: 50%;
+  --rayon-plein: 999px;
 
-  /* Espacements : multiples de 4 */
+  /* Espacements. Rien d'autre. */
   --e1: 4px;
   --e2: 8px;
   --e3: 12px;
   --e4: 16px;
-  --e5: 20px;
-  --e6: 24px;
-  --e7: 32px;
-  --e8: 48px;
+  --e5: 24px;
+  --e6: 32px;
+  --e7: 48px;
+
+  /* Mouvement : appui, entrée, grand panneau. Ce qui suit le doigt a ses ressorts dans js/noyau/ressort.js. */
+  --vif: 120ms;
+  --entree: 280ms;
+  --grand: 420ms;
+  --courbe: cubic-bezier(0.22, 0.8, 0.2, 1);
+
+  --barre-bas: 64px; /* hauteur de la barre d'onglets d'un téléphone */
 }
 
 :root,
@@ -37,6 +45,7 @@
   --fond: light-dark(#f7f8f9, #0e1116);
   --carte: light-dark(#fff, #15191f);
   --creux: light-dark(#eef1f3, #20262e);
+  --releve: light-dark(#fff, color-mix(in srgb, var(--encre) 16%, var(--creux))); /* le choix courant, posé sur un creux */
   --barre: light-dark(#f0f2f4, #0a0d11);
   --encre: light-dark(#10202b, #f1f5f8);
   --doux: light-dark(#4d5c67, #adbac4);
